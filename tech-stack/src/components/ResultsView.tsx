@@ -10,7 +10,7 @@ import { downloadSinglePageResultPdf } from "@/lib/pdf/generateResultPdf";
 interface ResultsViewProps {
   slug: string;
   title: string;
-  prompt: string;
+  prompt?: string;
   dateLabel: string;
   variations: VariationItem[];
   tallies: VoteTallies;

@@ -138,7 +138,7 @@ async function ensureSupabaseExperimentSynced(slug: string) {
       {
         slug: exp.slug,
         title: exp.title,
-        prompt: exp.prompt,
+        prompt: exp.prompt ?? "",
         is_active: exp.isActive,
       },
       { onConflict: "slug" }

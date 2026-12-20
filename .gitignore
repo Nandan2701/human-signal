@@ -1,13 +1,8 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-/node_modules
-/.next/
-/out/
-/build
+**/node_modules/
+**/.next/
+**/.data/
+**/.env*.local
+**/*.tsbuildinfo
+**/next-env.d.ts
 .DS_Store
 *.pem
-npm-debug.log*
-.env*.local
-.data/
-*.tsbuildinfo
-next-env.d.ts
-

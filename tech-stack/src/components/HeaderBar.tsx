@@ -6,7 +6,7 @@ import { Check, Link2, Menu } from "lucide-react";
 interface HeaderBarProps {
   slug: string;
   title: string;
-  prompt: string;
+  prompt?: string;
   onOpenMenu: () => void;
   participantName?: string;
   onOpenNameGate?: () => void;
@@ -85,13 +85,15 @@ export function HeaderBar({
         </div>
       </div>
 
-      <div className="mt-5 text-center sm:mt-6">
-        <h1 className="text-2xl font-semibold leading-tight tracking-[-0.025em] text-[#141413] sm:text-4xl">
+      <div className="mt-6 text-center sm:mt-8">
+        <h1 className="mx-auto max-w-xl text-2xl font-semibold leading-tight tracking-[-0.025em] text-[#141413] sm:text-4xl">
           {title}
         </h1>
-        <p className="mx-auto mt-2.5 max-w-xl text-[15px] leading-relaxed tracking-[0.005em] text-[#6e6d68] sm:text-base">
-          {prompt}
-        </p>
+        {prompt && (
+          <p className="mx-auto mt-2.5 max-w-xl text-[15px] leading-relaxed tracking-[0.005em] text-[#6e6d68] sm:text-base">
+            {prompt}
+          </p>
+        )}
       </div>
     </header>
   );

@@ -1,0 +1,20 @@
+# Showing Variations — Frontend Presentation Rules
+
+This guide defines how every new comparison request must be converted into the live frontend (`tech-stack/src/config/experiments.ts`).
+
+## 1. One Clear Headline (No Subheadline)
+- Start with **one short, clear headline** that gives context and asks which variation the user prefers.
+- **No subheadline.** The headline alone must be enough to explain what is being compared.
+- Keep it simple, natural, and concise.
+
+## 2. Keep Variations Pure (Zero Filler Text)
+- Do **not** overcomplicate variations by adding extra words, taglines, or AI-generated explanations.
+- **Text / Concept Comparisons:** Show the exact simple options directly.
+  - *Example:* If asked *"Which is more important for growth: consistency or improvement?"*, set:
+    - **Headline:** `Which is more important for growth?`
+    - **Variation 1:** `Consistency`
+    - **Variation 2:** `Improvement`
+- **Image Comparisons:** Write one clean, fitting headline and display the two images directly—no extra AI-written commentary or captions.
+
+## 3. When Unsure
+- If anything about the prompt or variation framing is ambiguous, ask first before adding extra text.

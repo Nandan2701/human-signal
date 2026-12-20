@@ -81,6 +81,30 @@ export function VariationCardContent({
     );
   }
 
+  const isMinimalOption =
+    !variation.tag &&
+    !variation.textContent &&
+    !variation.subtext &&
+    Boolean(variation.headline);
+
+  if (isMinimalOption && variation.headline) {
+    return (
+      <div
+        className={`flex items-center justify-center text-center ${
+          expanded ? "min-h-[160px] py-6" : "min-h-[116px] py-4 sm:min-h-[150px]"
+        }`}
+      >
+        <h3
+          className={`font-semibold leading-snug tracking-[-0.02em] text-[#141413] ${
+            expanded ? "text-3xl" : "text-lg sm:text-2xl"
+          }`}
+        >
+          {variation.headline}
+        </h3>
+      </div>
+    );
+  }
+
   // Default: Editorial Text / AI Output / Card
   return (
     <div className="flex flex-col gap-3">

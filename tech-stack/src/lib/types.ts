@@ -13,7 +13,7 @@ export type VoteTallies = Record<VariationId, number> & {
 export interface ActiveExperimentPayload {
   slug: string;
   title: string;
-  prompt: string;
+  prompt?: string;
   dateLabel: string;
   variations: VariationItem[];
   participants: ParticipantStatus[];
@@ -26,7 +26,7 @@ export interface ActiveExperimentPayload {
 export interface HistoryExperimentItem {
   slug: string;
   title: string;
-  prompt: string;
+  prompt?: string;
   dateLabel: string;
   isActive: boolean;
   variations: VariationItem[];

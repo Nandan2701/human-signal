@@ -4,7 +4,7 @@ import type { VoteTallies } from "@/lib/types";
 interface PdfReportInput {
   slug: string;
   title: string;
-  prompt: string;
+  prompt?: string;
   dateLabel: string;
   variations: VariationItem[];
   tallies: VoteTallies;
@@ -139,11 +139,13 @@ export async function downloadSinglePageResultPdf(
     y -= 24;
   }
 
-  // Prompt
-  const promptLines = wrapLines(input.prompt, fontRegular, 11, contentWidth, 2);
-  for (const line of promptLines) {
-    page.drawText(line, { x: margin, y, size: 11, font: fontRegular, color: muted });
-    y -= 16;
+  // Optional Prompt
+  if (input.prompt) {
+    const promptLines = wrapLines(input.prompt, fontRegular, 11, contentWidth, 2);
+    for (const line of promptLines) {
+      page.drawText(line, { x: margin, y, size: 11, font: fontRegular, color: muted });
+      y -= 16;
+    }
   }
 
   y -= 10;
