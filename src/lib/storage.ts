@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import {
@@ -39,7 +40,9 @@ interface LocalDatabase {
   votes: LocalVoteRow[];
 }
 
-const DATA_DIR = path.join(process.cwd(), ".data");
+const DATA_DIR = process.env.VERCEL
+  ? path.join(os.tmpdir(), "human-signal-data")
+  : path.join(process.cwd(), ".data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
 
 let writeQueue: Promise<unknown> = Promise.resolve();
@@ -131,7 +134,7 @@ async function ensureSupabaseExperimentSynced(slug: string) {
   const supabase = createSupabaseAdmin();
 
   for (const exp of EXPERIMENTS) {
-    await supabase.from("experiments").upsert(
+    const { error: upsertErr } = await supabase.from("experiments").upsert(
       {
         slug: exp.slug,
         title: exp.title,
@@ -140,6 +143,9 @@ async function ensureSupabaseExperimentSynced(slug: string) {
       },
       { onConflict: "slug" }
     );
+    if (upsertErr) {
+      throw new Error(`Supabase experiments sync failed: ${upsertErr.message}`);
+    }
   }
 
   const { data: expRow, error: expErr } = await supabase
@@ -149,7 +155,9 @@ async function ensureSupabaseExperimentSynced(slug: string) {
     .single();
 
   if (expErr || !expRow) {
-    throw new Error("Experiment not found in Supabase.");
+    throw new Error(
+      `Experiment not found in Supabase: ${expErr?.message ?? "no matching row"}`
+    );
   }
 
   const { data: existingAll } = await supabase
