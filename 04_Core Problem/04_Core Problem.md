@@ -1,0 +1,3 @@
+the core problem here is to present the 2 or multiple variations in very simple way so that people can comapre it 
+
+The core problem that I wanted to solve is making a platform so simplified that you can compare 2 or 3 variations. Probably based on the requirement, you can give there an option likeIf it has more variations, then you can zoom one variation to full screen and then another one by one. So, giving an option or a feature so that we can click on it and it will go full screen.So that we can look at the two variations very clearly, I wanted to make a platform where we can compare two things very easily. I wanted to make sure it has very little text. It should guide the user automatically instead of telling them where to click and all that.

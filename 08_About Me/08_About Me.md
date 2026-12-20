@@ -1,0 +1,1 @@
+I am very connected to the users. So I'll give you the feedback, and based on that feedback, you will improve it. Right? I don't have knowledge of the technicals or the tech stack required for this type of purpose. But one thing I can do is explain to you what the expectation is, what I want, what the requirement is, where we should improve, and the thing that we should drop.

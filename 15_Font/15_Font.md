@@ -1,0 +1,1 @@
+Talking about the font, choose a font which is easily readable and which we interact with every day on the internet. Also think about the line spacing, word spacing and all those things, as they also help us understand which words and sentences are easily readable and scannable by eye.

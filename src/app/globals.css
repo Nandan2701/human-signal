@@ -1,0 +1,44 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #faf9f6;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f3f1ec;
+  --text-ink: #141413;
+  --text-muted: #6e6d68;
+  --border-hairline: #e7e5e0;
+  --accent-yc: #ff5a1f;
+  --accent-yc-hover: #e6480f;
+  --accent-soft: #fff2ec;
+  --voted-green: #16a34a;
+  --voted-bg: #ecfdf3;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-ink);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth custom scrollbar for alphabetical participant lists */
+.soft-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.soft-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.soft-scroll::-webkit-scrollbar-thumb {
+  background: #dedad2;
+  border-radius: 9999px;
+}
+
