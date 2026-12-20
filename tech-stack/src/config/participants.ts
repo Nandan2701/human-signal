@@ -4,6 +4,7 @@ export const INITIAL_PARTICIPANTS: string[] = [
   "Amay",
   "Aryan",
   "Aumritash",
+  "Diksha",
   "Nandan",
   "Parthik",
   "Pawan",

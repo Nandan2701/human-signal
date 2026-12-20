@@ -8,13 +8,14 @@ Initial Pre-Seeded Participants List (Sorted Alphabetically A-Z):
 3. Amay
 4. Aryan
 5. Aumritash
-6. Nandan
-7. Parthik
-8. Pawan
-9. Pritam
-10. Rahul
-11. Raunak
-12. Siddarth
+6. Diksha
+7. Nandan
+8. Parthik
+9. Pawan
+10. Pritam
+11. Rahul
+12. Raunak
+13. Siddarth
 
 
 ---
@@ -24,10 +25,11 @@ Initial Pre-Seeded Participants List (Sorted Alphabetically A-Z):
 3. Amay
 4. Aryan
 5. Aumritash
-6. Nandan
-7. Parthik
-8. Pawan
-9. Pritam
-10. Rahul
-11. Raunak
-12. Siddarth
+6. Diksha
+7. Nandan
+8. Parthik
+9. Pawan
+10. Pritam
+11. Rahul
+12. Raunak
+13. Siddarth
