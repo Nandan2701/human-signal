@@ -103,3 +103,12 @@ begin
 end;
 $$;
 
+
+-- Explicit schema/table/function privileges (needed when default privileges are restricted)
+grant usage on schema public to anon, authenticated, service_role;
+grant all on table public.experiments to service_role;
+grant all on table public.participants to service_role;
+grant all on table public.votes to service_role;
+grant select on table public.experiments to anon, authenticated;
+grant select on table public.participants to anon, authenticated;
+grant execute on function public.cast_human_vote(text, uuid, text) to anon, authenticated, service_role;
