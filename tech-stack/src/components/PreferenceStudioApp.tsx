@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { VariationItem } from "@/config/experiments";
 import type {
   ActiveExperimentPayload,
   HistoryExperimentItem,
   ParticipantStatus,
+  VoteTallies,
 } from "@/lib/types";
 import { HeaderBar } from "@/components/HeaderBar";
 import {
@@ -45,29 +46,63 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
 
   const storageKey = `hbs_participant_${data.slug}`;
   const globalNameKey = "hbs_last_participant_name";
+  const inFlightSyncRef = useRef<Promise<ActiveExperimentPayload | null> | null>(
+    null
+  );
 
   const refreshState = useCallback(
     async (participantId?: string, autoOpenResults = false) => {
-      try {
-        const params = new URLSearchParams({ slug: data.slug });
-        if (participantId) params.set("participantId", participantId);
-        const res = await fetch(`/api/experiment?${params.toString()}`, {
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const fresh = (await res.json()) as ActiveExperimentPayload;
-        setData(fresh);
-        if (autoOpenResults && fresh.hasCurrentUserVoted) {
-          setActiveView("results");
+      const task = (async () => {
+        try {
+          const params = new URLSearchParams({ slug: data.slug });
+          if (participantId && !participantId.startsWith("seed:")) {
+            params.set("participantId", participantId);
+          }
+          const res = await fetch(`/api/experiment?${params.toString()}`, {
+            cache: "no-store",
+          });
+          if (!res.ok) return null;
+          const fresh = (await res.json()) as ActiveExperimentPayload;
+          setData((prev) => ({
+            ...fresh,
+            // Preserve optimistic local vote if server response was already queued
+            hasCurrentUserVoted:
+              prev.hasCurrentUserVoted || fresh.hasCurrentUserVoted,
+            currentUserChoice:
+              prev.currentUserChoice ?? fresh.currentUserChoice,
+            tallies: fresh.tallies ?? prev.tallies,
+          }));
+
+          setCurrentParticipant((prev) => {
+            if (!prev) return null;
+            const upgraded =
+              fresh.participants.find((p) => p.id === prev.id) ??
+              fresh.participants.find(
+                (p) => p.name.toLowerCase() === prev.name.toLowerCase()
+              );
+            if (upgraded) {
+              window.localStorage.setItem(storageKey, upgraded.id);
+              return upgraded;
+            }
+            return prev;
+          });
+
+          if (autoOpenResults && fresh.hasCurrentUserVoted) {
+            setActiveView("results");
+          }
+          return fresh;
+        } catch {
+          return null;
         }
-      } catch {
-        // Silent network retry on next interval
-      }
+      })();
+
+      inFlightSyncRef.current = task;
+      return task;
     },
-    [data.slug]
+    [data.slug, storageKey]
   );
 
-  // Hydrate saved participant on mount (supports ?reset=1 to clear local choice)
+  // Hydrate saved participant on mount & fetch real UUIDs once in background
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("reset") === "1") {
@@ -75,6 +110,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       window.localStorage.removeItem(globalNameKey);
       window.history.replaceState({}, "", window.location.pathname);
       setGateHydrated(true);
+      void refreshState(undefined, false);
       return;
     }
 
@@ -82,7 +118,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     const savedName = window.localStorage.getItem(globalNameKey);
 
     const match =
-      (savedId
+      (savedId && !savedId.startsWith("seed:")
         ? initialData.participants.find((p) => p.id === savedId)
         : undefined) ??
       (savedName
@@ -92,21 +128,25 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         : undefined);
 
     if (match) {
-      window.localStorage.setItem(storageKey, match.id);
       setCurrentParticipant(match);
-      void refreshState(match.id, true);
     }
     setGateHydrated(true);
+    void refreshState(
+      savedId && !savedId.startsWith("seed:") ? savedId : undefined,
+      Boolean(match)
+    );
   }, [initialData.participants, refreshState, storageKey]);
 
-  // Live refresh every 5s when viewing Results or Participants
+  // Live refresh every 6s only while tab is visible and viewing Results or Participants
   useEffect(() => {
     if (!currentParticipant) return;
     if (activeView !== "results" && activeView !== "participants") return;
 
     const timer = window.setInterval(() => {
-      void refreshState(currentParticipant.id, false);
-    }, 5000);
+      if (document.visibilityState === "visible") {
+        void refreshState(currentParticipant.id, false);
+      }
+    }, 6000);
     return () => window.clearInterval(timer);
   }, [activeView, currentParticipant, refreshState]);
 
@@ -118,40 +158,78 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     setIsSubmittingVote(true);
     setVoteError(null);
 
+    // 0ms Optimistic UI transition
+    const previousState = data;
+    const optimisticTallies: VoteTallies = {
+      V1: (data.tallies?.V1 ?? 0) + (variation.id === "V1" ? 1 : 0),
+      V2: (data.tallies?.V2 ?? 0) + (variation.id === "V2" ? 1 : 0),
+      V3: (data.tallies?.V3 ?? 0) + (variation.id === "V3" ? 1 : 0),
+      V4: (data.tallies?.V4 ?? 0) + (variation.id === "V4" ? 1 : 0),
+      total: (data.tallies?.total ?? 0) + 1,
+    };
+
+    setData((prev) => ({
+      ...prev,
+      hasCurrentUserVoted: true,
+      currentUserChoice: variation.id,
+      tallies: optimisticTallies,
+      participants: prev.participants.map((p) =>
+        p.name.toLowerCase() === participant.name.toLowerCase()
+          ? { ...p, hasVoted: true }
+          : p
+      ),
+    }));
+    setZoomedVariation(null);
+    setPendingVoteVariation(null);
+    setActiveView("results");
+
     try {
+      // Ensure we have the real Supabase UUID if user clicked before background sync finished
+      let resolvedId = participant.id;
+      if (resolvedId.startsWith("seed:")) {
+        const fresh = await (inFlightSyncRef.current ??
+          refreshState(undefined, false));
+        const realMatch = fresh?.participants.find(
+          (p) => p.name.toLowerCase() === participant.name.toLowerCase()
+        );
+        if (realMatch) {
+          resolvedId = realMatch.id;
+          window.localStorage.setItem(storageKey, realMatch.id);
+          setCurrentParticipant({ ...realMatch, hasVoted: true });
+        }
+      }
+
       const res = await fetch("/api/vote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        keepalive: true,
         body: JSON.stringify({
           slug: data.slug,
-          participantId: participant.id,
+          participantId: resolvedId,
           choice: variation.id,
         }),
       });
       const body = await res.json();
 
       if (!res.ok) {
-        setVoteError(body.error ?? "Could not record vote.");
         if (res.status === 409) {
-          await refreshState(participant.id, true);
-          setActiveView("results");
+          await refreshState(resolvedId, true);
+          return;
         }
+        setData(previousState);
+        setActiveView("compare");
+        setVoteError(body.error ?? "Could not record vote.");
         return;
       }
 
+      // Reconcile with authoritative server tallies
       setData((prev) => ({
         ...prev,
-        hasCurrentUserVoted: true,
-        currentUserChoice: variation.id,
         tallies: body.tallies,
-        participants: prev.participants.map((p) =>
-          p.id === participant.id ? { ...p, hasVoted: true } : p
-        ),
       }));
-      setZoomedVariation(null);
-      setPendingVoteVariation(null);
-      setActiveView("results");
     } catch {
+      setData(previousState);
+      setActiveView("compare");
       setVoteError("Network error while saving your vote. Please try again.");
     } finally {
       setIsSubmittingVote(false);
@@ -176,7 +254,9 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   }
 
   function handleConfirmParticipant(participant: ParticipantStatus) {
-    window.localStorage.setItem(storageKey, participant.id);
+    if (!participant.id.startsWith("seed:")) {
+      window.localStorage.setItem(storageKey, participant.id);
+    }
     window.localStorage.setItem(globalNameKey, participant.name);
     setCurrentParticipant(participant);
     setGateDismissed(false);
@@ -193,13 +273,14 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       const target = pendingVoteVariation;
       setPendingVoteVariation(null);
       void submitVoteForParticipant(participant, target);
+    } else if (!participant.id.startsWith("seed:")) {
+      void refreshState(participant.id, true);
     }
   }
 
   async function handleVote(variation: VariationItem) {
     if (isSubmittingVote || data.hasCurrentUserVoted) return;
 
-    // If they haven't selected their name yet, ask them to check their name first
     if (!currentParticipant) {
       setZoomedVariation(null);
       setPendingVoteVariation(variation);
@@ -231,7 +312,10 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const showGate =
     gateHydrated &&
     ((!currentParticipant && (!gateDismissed || Boolean(pendingVoteVariation))) ||
-      (Boolean(currentParticipant) && !gateDismissed && !data.hasCurrentUserVoted && gateReopened));
+      (Boolean(currentParticipant) &&
+        !gateDismissed &&
+        !data.hasCurrentUserVoted &&
+        gateReopened));
 
   const effectiveView =
     activeView === "results" && !data.hasCurrentUserVoted ? "compare" : activeView;

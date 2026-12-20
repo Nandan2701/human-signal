@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --font-sans: "Plus Jakarta Sans";
-  --font-mono: "JetBrains Mono";
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas;
   --bg-canvas: #faf9f6;
   --bg-surface: #ffffff;
   --bg-subtle: #f3f1ec;

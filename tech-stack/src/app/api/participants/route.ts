@@ -3,6 +3,7 @@ import { z } from "zod";
 import { addParticipantByName } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 const AddParticipantSchema = z.object({
   name: z.string().trim().min(2, "Name must be at least 2 characters").max(48),

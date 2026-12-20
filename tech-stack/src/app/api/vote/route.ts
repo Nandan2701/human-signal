@@ -3,6 +3,7 @@ import { z } from "zod";
 import { castLockedVote } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 const VoteSchema = z.object({
   slug: z.string().min(1),

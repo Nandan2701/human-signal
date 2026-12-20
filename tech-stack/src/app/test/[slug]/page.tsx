@@ -1,8 +1,13 @@
 import { notFound } from "next/navigation";
-import { getExperimentState } from "@/lib/storage";
+import { EXPERIMENTS } from "@/config/experiments";
+import { getStaticExperimentShell } from "@/lib/storage";
 import { PreferenceStudioApp } from "@/components/PreferenceStudioApp";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
+
+export function generateStaticParams() {
+  return EXPERIMENTS.map((exp) => ({ slug: exp.slug }));
+}
 
 export default async function ExperimentBySlugPage({
   params,
@@ -10,7 +15,7 @@ export default async function ExperimentBySlugPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const initialData = await getExperimentState(slug);
+  const initialData = getStaticExperimentShell(slug);
 
   if (!initialData) {
     notFound();
@@ -18,4 +23,3 @@ export default async function ExperimentBySlugPage({
 
   return <PreferenceStudioApp initialData={initialData} />;
 }
-

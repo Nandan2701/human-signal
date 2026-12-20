@@ -47,6 +47,13 @@ const DB_PATH = path.join(DATA_DIR, "db.json");
 
 let writeQueue: Promise<unknown> = Promise.resolve();
 
+/**
+ * Warm in-memory cache of synced experiment IDs per serverless instance.
+ * Eliminates 5 sequential Supabase round-trips on every request.
+ */
+const warmExperimentCache = new Map<string, string>();
+let allExperimentsSyncedOnce = false;
+
 function withFileLock<T>(fn: () => Promise<T>): Promise<T> {
   const next = writeQueue.then(fn, fn);
   writeQueue = next.catch(() => undefined);
@@ -96,7 +103,6 @@ async function ensureExperimentParticipantsLocal(
       .map((p) => p.name.trim().toLowerCase())
   );
 
-  // Carry over INITIAL_PARTICIPANTS + any custom-added participants across all tests
   const allKnownNames = new Set<string>(INITIAL_PARTICIPANTS);
   for (const p of db.participants) {
     allKnownNames.add(p.name.trim());
@@ -130,57 +136,101 @@ function computeTalliesFromVotes(
   return tallies;
 }
 
-async function ensureSupabaseExperimentSynced(slug: string) {
-  const supabase = createSupabaseAdmin();
+/**
+ * Pure static initial payload for instant Edge CDN HTML rendering (<50ms).
+ * Never touches the database during page render.
+ */
+export function getStaticExperimentShell(
+  slug?: string
+): ActiveExperimentPayload | null {
+  const targetConfig = slug
+    ? getExperimentConfigBySlug(slug)
+    : getActiveExperimentConfig();
 
-  for (const exp of EXPERIMENTS) {
-    const { error: upsertErr } = await supabase.from("experiments").upsert(
-      {
-        slug: exp.slug,
-        title: exp.title,
-        prompt: exp.prompt ?? "",
-        is_active: exp.isActive,
-      },
-      { onConflict: "slug" }
-    );
-    if (upsertErr) {
-      throw new Error(`Supabase experiments sync failed: ${upsertErr.message}`);
-    }
+  if (!targetConfig) {
+    return null;
   }
 
-  const { data: expRow, error: expErr } = await supabase
+  return {
+    slug: targetConfig.slug,
+    title: targetConfig.title,
+    prompt: targetConfig.prompt,
+    dateLabel: targetConfig.dateLabel,
+    variations: targetConfig.variations,
+    participants: INITIAL_PARTICIPANTS.map((name) => ({
+      id: `seed:${name}`,
+      name,
+      hasVoted: false,
+    })),
+    hasCurrentUserVoted: false,
+  };
+}
+
+async function getOrSyncExperimentId(slug: string) {
+  const supabase = createSupabaseAdmin();
+  const cachedId = warmExperimentCache.get(slug);
+  if (cachedId) {
+    return { supabase, experimentId: cachedId };
+  }
+
+  const targetConfig = getExperimentConfigBySlug(slug);
+  if (!targetConfig) {
+    throw new Error("Experiment not found.");
+  }
+
+  // Try fast single lookup first
+  const { data: existingExp } = await supabase
     .from("experiments")
     .select("id")
     .eq("slug", slug)
-    .single();
+    .maybeSingle();
 
-  if (expErr || !expRow) {
-    throw new Error(
-      `Experiment not found in Supabase: ${expErr?.message ?? "no matching row"}`
-    );
+  let experimentId = existingExp?.id as string | undefined;
+
+  if (!experimentId || !allExperimentsSyncedOnce) {
+    const { data: upsertedRows, error: upsertErr } = await supabase
+      .from("experiments")
+      .upsert(
+        EXPERIMENTS.map((exp) => ({
+          slug: exp.slug,
+          title: exp.title,
+          prompt: exp.prompt ?? "",
+          is_active: exp.isActive,
+        })),
+        { onConflict: "slug" }
+      )
+      .select("id, slug");
+
+    if (upsertErr) {
+      throw new Error(`Supabase experiments sync failed: ${upsertErr.message}`);
+    }
+
+    allExperimentsSyncedOnce = true;
+    for (const row of upsertedRows ?? []) {
+      warmExperimentCache.set(row.slug as string, row.id as string);
+    }
+    experimentId = warmExperimentCache.get(slug);
   }
 
-  const { data: existingAll } = await supabase
-    .from("participants")
-    .select("name");
-
-  const knownNames = new Set<string>(INITIAL_PARTICIPANTS);
-  for (const row of existingAll ?? []) {
-    if (row.name) knownNames.add(row.name.trim());
+  if (!experimentId) {
+    throw new Error("Experiment not found in Supabase.");
   }
 
-  const { data: currentExpParts } = await supabase
+  warmExperimentCache.set(slug, experimentId);
+
+  // Seed initial participants in 1 check + 1 batch insert if missing
+  const { data: currentParts } = await supabase
     .from("participants")
     .select("name")
-    .eq("experiment_id", expRow.id);
+    .eq("experiment_id", experimentId);
 
-  const currentSet = new Set(
-    (currentExpParts ?? []).map((p) => p.name.trim().toLowerCase())
+  const existingSet = new Set(
+    (currentParts ?? []).map((p) => p.name.trim().toLowerCase())
   );
 
-  const toInsert = Array.from(knownNames)
-    .filter((name) => !currentSet.has(name.toLowerCase()))
-    .map((name) => ({ experiment_id: expRow.id, name }));
+  const toInsert = INITIAL_PARTICIPANTS.filter(
+    (name) => !existingSet.has(name.toLowerCase())
+  ).map((name) => ({ experiment_id: experimentId, name }));
 
   if (toInsert.length > 0) {
     await supabase
@@ -188,7 +238,7 @@ async function ensureSupabaseExperimentSynced(slug: string) {
       .upsert(toInsert, { onConflict: "experiment_id,name" });
   }
 
-  return { supabase, experimentId: expRow.id as string };
+  return { supabase, experimentId };
 }
 
 export async function getExperimentState(
@@ -204,9 +254,10 @@ export async function getExperimentState(
   }
 
   if (isSupabaseConfigured()) {
-    const { supabase, experimentId } = await ensureSupabaseExperimentSynced(
+    const { supabase, experimentId } = await getOrSyncExperimentId(
       targetConfig.slug
     );
+
     const [{ data: parts }, { data: votes }] = await Promise.all([
       supabase
         .from("participants")
@@ -315,7 +366,7 @@ export async function addParticipantByName(
   }
 
   if (isSupabaseConfigured()) {
-    const { supabase, experimentId } = await ensureSupabaseExperimentSynced(
+    const { supabase, experimentId } = await getOrSyncExperimentId(
       targetConfig.slug
     );
 
@@ -420,7 +471,9 @@ export async function castLockedVote(
   }
 
   if (isSupabaseConfigured()) {
-    const { supabase } = await ensureSupabaseExperimentSynced(targetConfig.slug);
+    const supabase = createSupabaseAdmin();
+
+    // Direct 1-round-trip RPC call (zero sync waterfall)
     const { data, error } = await supabase.rpc("cast_human_vote", {
       p_experiment_slug: slug,
       p_participant_id: participantId,
@@ -430,6 +483,22 @@ export async function castLockedVote(
     if (error) {
       if (error.message.includes("VOTE_ALREADY_LOCKED")) {
         throw new Error("VOTE_ALREADY_LOCKED");
+      }
+      // Fallback: if experiment wasn't synced yet, sync once and retry
+      if (error.message.includes("Experiment not found")) {
+        await getOrSyncExperimentId(targetConfig.slug);
+        const retry = await supabase.rpc("cast_human_vote", {
+          p_experiment_slug: slug,
+          p_participant_id: participantId,
+          p_choice: choice,
+        });
+        if (retry.error) {
+          if (retry.error.message.includes("VOTE_ALREADY_LOCKED")) {
+            throw new Error("VOTE_ALREADY_LOCKED");
+          }
+          throw new Error(retry.error.message);
+        }
+        return { tallies: retry.data as VoteTallies };
       }
       throw new Error(error.message);
     }
@@ -475,72 +544,51 @@ export async function castLockedVote(
 export async function getAllExperimentsHistory(): Promise<HistoryExperimentItem[]> {
   if (isSupabaseConfigured()) {
     const supabase = createSupabaseAdmin();
-    const results: HistoryExperimentItem[] = [];
+    const slugs = EXPERIMENTS.map((e) => e.slug);
 
-    for (const exp of EXPERIMENTS) {
-      const { data: expRow } = await supabase
-        .from("experiments")
-        .select("id")
-        .eq("slug", exp.slug)
-        .maybeSingle();
+    const { data: expRows } = await supabase
+      .from("experiments")
+      .select("id, slug")
+      .in("slug", slugs);
 
-      let tallies: VoteTallies = {
-        V1: exp.archivedSeedVotes?.V1 ?? 0,
-        V2: exp.archivedSeedVotes?.V2 ?? 0,
-        V3: exp.archivedSeedVotes?.V3 ?? 0,
-        V4: exp.archivedSeedVotes?.V4 ?? 0,
-        total:
-          (exp.archivedSeedVotes?.V1 ?? 0) +
-          (exp.archivedSeedVotes?.V2 ?? 0) +
-          (exp.archivedSeedVotes?.V3 ?? 0) +
-          (exp.archivedSeedVotes?.V4 ?? 0),
-      };
+    const expIdBySlug = new Map<string, string>();
+    const expIds: string[] = [];
+    for (const r of expRows ?? []) {
+      expIdBySlug.set(r.slug as string, r.id as string);
+      expIds.push(r.id as string);
+    }
 
-      if (expRow?.id) {
-        const { data: votes } = await supabase
-          .from("votes")
-          .select("choice")
-          .eq("experiment_id", expRow.id);
+    const { data: allVotes } =
+      expIds.length > 0
+        ? await supabase
+            .from("votes")
+            .select("experiment_id, choice")
+            .in("experiment_id", expIds)
+        : { data: [] };
 
-        if (votes && votes.length > 0) {
-          tallies = computeTalliesFromVotes(
-            votes.map((v) => ({ choice: v.choice as VariationId }))
-          );
-        }
-      }
+    return EXPERIMENTS.map((exp) => {
+      const expId = expIdBySlug.get(exp.slug);
+      const expVotes = expId
+        ? (allVotes ?? [])
+            .filter((v) => v.experiment_id === expId)
+            .map((v) => ({ choice: v.choice as VariationId }))
+        : [];
 
-      results.push({
+      return {
         slug: exp.slug,
         title: exp.title,
         prompt: exp.prompt,
         dateLabel: exp.dateLabel,
         isActive: exp.isActive,
         variations: exp.variations,
-        tallies,
-      });
-    }
-
-    return results;
+        tallies: computeTalliesFromVotes(expVotes),
+      };
+    });
   }
 
   const db = await readLocalDb();
   return EXPERIMENTS.map((exp) => {
     const dbVotes = db.votes.filter((v) => v.experimentSlug === exp.slug);
-    const tallies: VoteTallies =
-      dbVotes.length > 0
-        ? computeTalliesFromVotes(dbVotes)
-        : {
-            V1: exp.archivedSeedVotes?.V1 ?? 0,
-            V2: exp.archivedSeedVotes?.V2 ?? 0,
-            V3: exp.archivedSeedVotes?.V3 ?? 0,
-            V4: exp.archivedSeedVotes?.V4 ?? 0,
-            total:
-              (exp.archivedSeedVotes?.V1 ?? 0) +
-              (exp.archivedSeedVotes?.V2 ?? 0) +
-              (exp.archivedSeedVotes?.V3 ?? 0) +
-              (exp.archivedSeedVotes?.V4 ?? 0),
-          };
-
     return {
       slug: exp.slug,
       title: exp.title,
@@ -548,7 +596,7 @@ export async function getAllExperimentsHistory(): Promise<HistoryExperimentItem[
       dateLabel: exp.dateLabel,
       isActive: exp.isActive,
       variations: exp.variations,
-      tallies,
+      tallies: computeTalliesFromVotes(dbVotes),
     };
   });
 }

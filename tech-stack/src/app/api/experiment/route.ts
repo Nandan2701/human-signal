@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getExperimentState } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "bom1";
 
 export async function GET(request: NextRequest) {
   try {
