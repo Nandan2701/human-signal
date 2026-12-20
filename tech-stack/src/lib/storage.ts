@@ -254,27 +254,51 @@ export async function getExperimentState(
   }
 
   if (isSupabaseConfigured()) {
-    const { supabase, experimentId } = await getOrSyncExperimentId(
-      targetConfig.slug
-    );
+    const supabase = createSupabaseAdmin();
 
-    const [{ data: parts }, { data: votes }] = await Promise.all([
-      supabase
-        .from("participants")
-        .select("id, name")
-        .eq("experiment_id", experimentId)
-        .order("name", { ascending: true }),
-      supabase
-        .from("votes")
-        .select("participant_id, choice")
-        .eq("experiment_id", experimentId),
-    ]);
+    // Fast path: 1 single nested PostgREST query for experiment + participants + votes
+    const { data: joined } = await supabase
+      .from("experiments")
+      .select("id, participants(id, name), votes(participant_id, choice)")
+      .eq("slug", targetConfig.slug)
+      .maybeSingle();
+
+    let parts = (joined?.participants ?? null) as Array<{
+      id: string;
+      name: string;
+    }> | null;
+    let votes = (joined?.votes ?? null) as Array<{
+      participant_id: string;
+      choice: string;
+    }> | null;
+
+    if (!joined || !parts || parts.length === 0) {
+      const { experimentId } = await getOrSyncExperimentId(targetConfig.slug);
+      const [pRes, vRes] = await Promise.all([
+        supabase
+          .from("participants")
+          .select("id, name")
+          .eq("experiment_id", experimentId)
+          .order("name", { ascending: true }),
+        supabase
+          .from("votes")
+          .select("participant_id, choice")
+          .eq("experiment_id", experimentId),
+      ]);
+      parts = (pRes.data ?? []) as Array<{ id: string; name: string }>;
+      votes = (vRes.data ?? []) as Array<{
+        participant_id: string;
+        choice: string;
+      }>;
+    } else {
+      warmExperimentCache.set(targetConfig.slug, joined.id as string);
+    }
 
     const votedSet = new Set((votes ?? []).map((v) => v.participant_id));
     const participants: ParticipantStatus[] = (parts ?? [])
       .map((p) => ({
-        id: p.id as string,
-        name: p.name as string,
+        id: p.id,
+        name: p.name,
         hasVoted: votedSet.has(p.id),
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
