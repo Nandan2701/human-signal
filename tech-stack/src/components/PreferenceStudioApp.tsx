@@ -29,6 +29,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     useState<ParticipantStatus | null>(null);
   const [gateHydrated, setGateHydrated] = useState(false);
   const [gateDismissed, setGateDismissed] = useState(false);
+  const [gateReopened, setGateReopened] = useState(false);
   const [pendingVoteVariation, setPendingVoteVariation] =
     useState<VariationItem | null>(null);
 
@@ -66,8 +67,17 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     [data.slug]
   );
 
-  // Hydrate saved participant on mount
+  // Hydrate saved participant on mount (supports ?reset=1 to clear local choice)
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("reset") === "1") {
+      window.localStorage.removeItem(storageKey);
+      window.localStorage.removeItem(globalNameKey);
+      window.history.replaceState({}, "", window.location.pathname);
+      setGateHydrated(true);
+      return;
+    }
+
     const savedId = window.localStorage.getItem(storageKey);
     const savedName = window.localStorage.getItem(globalNameKey);
 
@@ -170,6 +180,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     window.localStorage.setItem(globalNameKey, participant.name);
     setCurrentParticipant(participant);
     setGateDismissed(false);
+    setGateReopened(false);
 
     if (participant.hasVoted) {
       setPendingVoteVariation(null);
@@ -219,8 +230,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
 
   const showGate =
     gateHydrated &&
-    !currentParticipant &&
-    (!gateDismissed || Boolean(pendingVoteVariation));
+    ((!currentParticipant && (!gateDismissed || Boolean(pendingVoteVariation))) ||
+      (Boolean(currentParticipant) && !gateDismissed && !data.hasCurrentUserVoted && gateReopened));
 
   const effectiveView =
     activeView === "results" && !data.hasCurrentUserVoted ? "compare" : activeView;
@@ -233,7 +244,14 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         prompt={data.prompt}
         onOpenMenu={() => setDrawerOpen(true)}
         participantName={currentParticipant?.name}
-        onOpenNameGate={() => setGateDismissed(false)}
+        onOpenNameGate={
+          !data.hasCurrentUserVoted
+            ? () => {
+                setGateDismissed(false);
+                setGateReopened(true);
+              }
+            : undefined
+        }
       />
 
       {voteError && (
@@ -315,6 +333,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
           onAddParticipant={handleAddParticipant}
           onDismiss={() => {
             setGateDismissed(true);
+            setGateReopened(false);
             setPendingVoteVariation(null);
           }}
           pendingChoiceLabel={pendingVoteVariation?.label}

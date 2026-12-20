@@ -65,12 +65,26 @@ export function HeaderBar({
           </button>
 
           {participantName ? (
-            <div className="rounded-full border border-[#e7e5e0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6e6d68]">
-              Hi,{" "}
-              <span className="font-semibold text-[#141413]">
-                {participantName}
-              </span>
-            </div>
+            onOpenNameGate ? (
+              <button
+                type="button"
+                onClick={onOpenNameGate}
+                title="Change name"
+                className="rounded-full border border-[#e7e5e0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6e6d68] transition hover:border-[#ff5a1f]"
+              >
+                Hi,{" "}
+                <span className="font-semibold text-[#141413]">
+                  {participantName}
+                </span>
+              </button>
+            ) : (
+              <div className="rounded-full border border-[#e7e5e0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6e6d68]">
+                Hi,{" "}
+                <span className="font-semibold text-[#141413]">
+                  {participantName}
+                </span>
+              </div>
+            )
           ) : (
             onOpenNameGate && (
               <button
