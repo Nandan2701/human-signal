@@ -9,6 +9,7 @@ interface HeaderBarProps {
   prompt: string;
   onOpenMenu: () => void;
   participantName?: string;
+  onOpenNameGate?: () => void;
 }
 
 export function HeaderBar({
@@ -17,6 +18,7 @@ export function HeaderBar({
   prompt,
   onOpenMenu,
   participantName,
+  onOpenNameGate,
 }: HeaderBarProps) {
   const [copied, setCopied] = useState(false);
 
@@ -62,13 +64,23 @@ export function HeaderBar({
             )}
           </button>
 
-          {participantName && (
+          {participantName ? (
             <div className="rounded-full border border-[#e7e5e0] bg-white px-3.5 py-1.5 text-xs font-medium text-[#6e6d68]">
               Hi,{" "}
               <span className="font-semibold text-[#141413]">
                 {participantName}
               </span>
             </div>
+          ) : (
+            onOpenNameGate && (
+              <button
+                type="button"
+                onClick={onOpenNameGate}
+                className="rounded-full border border-[#e7e5e0] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#ff5a1f] transition hover:border-[#ff5a1f] hover:bg-[#fff2ec]"
+              >
+                Pick name
+              </button>
+            )
           )}
         </div>
       </div>

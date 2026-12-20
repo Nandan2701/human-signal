@@ -28,6 +28,9 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const [currentParticipant, setCurrentParticipant] =
     useState<ParticipantStatus | null>(null);
   const [gateHydrated, setGateHydrated] = useState(false);
+  const [gateDismissed, setGateDismissed] = useState(false);
+  const [pendingVoteVariation, setPendingVoteVariation] =
+    useState<VariationItem | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeView, setActiveView] = useState<"compare" | DrawerTab>("compare");
@@ -63,7 +66,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     [data.slug]
   );
 
-  // Hydrate saved participant on mount (supports both per-test ID and remembered name across test links)
+  // Hydrate saved participant on mount
   useEffect(() => {
     const savedId = window.localStorage.getItem(storageKey);
     const savedName = window.localStorage.getItem(globalNameKey);
@@ -97,6 +100,54 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     return () => window.clearInterval(timer);
   }, [activeView, currentParticipant, refreshState]);
 
+  async function submitVoteForParticipant(
+    participant: ParticipantStatus,
+    variation: VariationItem
+  ) {
+    if (isSubmittingVote) return;
+    setIsSubmittingVote(true);
+    setVoteError(null);
+
+    try {
+      const res = await fetch("/api/vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: data.slug,
+          participantId: participant.id,
+          choice: variation.id,
+        }),
+      });
+      const body = await res.json();
+
+      if (!res.ok) {
+        setVoteError(body.error ?? "Could not record vote.");
+        if (res.status === 409) {
+          await refreshState(participant.id, true);
+          setActiveView("results");
+        }
+        return;
+      }
+
+      setData((prev) => ({
+        ...prev,
+        hasCurrentUserVoted: true,
+        currentUserChoice: variation.id,
+        tallies: body.tallies,
+        participants: prev.participants.map((p) =>
+          p.id === participant.id ? { ...p, hasVoted: true } : p
+        ),
+      }));
+      setZoomedVariation(null);
+      setPendingVoteVariation(null);
+      setActiveView("results");
+    } catch {
+      setVoteError("Network error while saving your vote. Please try again.");
+    } finally {
+      setIsSubmittingVote(false);
+    }
+  }
+
   async function handleAddParticipant(name: string): Promise<ParticipantStatus> {
     const res = await fetch("/api/participants", {
       method: "POST",
@@ -118,56 +169,34 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     window.localStorage.setItem(storageKey, participant.id);
     window.localStorage.setItem(globalNameKey, participant.name);
     setCurrentParticipant(participant);
+    setGateDismissed(false);
+
     if (participant.hasVoted) {
+      setPendingVoteVariation(null);
       void refreshState(participant.id, true);
       setActiveView("results");
+      return;
+    }
+
+    if (pendingVoteVariation) {
+      const target = pendingVoteVariation;
+      setPendingVoteVariation(null);
+      void submitVoteForParticipant(participant, target);
     }
   }
 
   async function handleVote(variation: VariationItem) {
-    if (!currentParticipant || isSubmittingVote || data.hasCurrentUserVoted) {
+    if (isSubmittingVote || data.hasCurrentUserVoted) return;
+
+    // If they haven't selected their name yet, ask them to check their name first
+    if (!currentParticipant) {
+      setZoomedVariation(null);
+      setPendingVoteVariation(variation);
+      setGateDismissed(false);
       return;
     }
-    setIsSubmittingVote(true);
-    setVoteError(null);
 
-    try {
-      const res = await fetch("/api/vote", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug: data.slug,
-          participantId: currentParticipant.id,
-          choice: variation.id,
-        }),
-      });
-      const body = await res.json();
-
-      if (!res.ok) {
-        setVoteError(body.error ?? "Could not record vote.");
-        if (res.status === 409) {
-          await refreshState(currentParticipant.id, true);
-          setActiveView("results");
-        }
-        return;
-      }
-
-      setData((prev) => ({
-        ...prev,
-        hasCurrentUserVoted: true,
-        currentUserChoice: variation.id,
-        tallies: body.tallies,
-        participants: prev.participants.map((p) =>
-          p.id === currentParticipant.id ? { ...p, hasVoted: true } : p
-        ),
-      }));
-      setZoomedVariation(null);
-      setActiveView("results");
-    } catch {
-      setVoteError("Network error while saving your vote. Please try again.");
-    } finally {
-      setIsSubmittingVote(false);
-    }
+    await submitVoteForParticipant(currentParticipant, variation);
   }
 
   async function handleSelectDrawerTab(tab: DrawerTab) {
@@ -188,7 +217,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     setActiveView(tab);
   }
 
-  const showGate = gateHydrated && !currentParticipant;
+  const showGate =
+    gateHydrated &&
+    !currentParticipant &&
+    (!gateDismissed || Boolean(pendingVoteVariation));
+
   const effectiveView =
     activeView === "results" && !data.hasCurrentUserVoted ? "compare" : activeView;
 
@@ -200,6 +233,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         prompt={data.prompt}
         onOpenMenu={() => setDrawerOpen(true)}
         participantName={currentParticipant?.name}
+        onOpenNameGate={() => setGateDismissed(false)}
       />
 
       {voteError && (
@@ -279,6 +313,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
           participants={data.participants}
           onConfirmParticipant={handleConfirmParticipant}
           onAddParticipant={handleAddParticipant}
+          onDismiss={() => {
+            setGateDismissed(true);
+            setPendingVoteVariation(null);
+          }}
+          pendingChoiceLabel={pendingVoteVariation?.label}
         />
       )}
     </main>
