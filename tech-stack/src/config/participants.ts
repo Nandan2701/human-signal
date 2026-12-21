@@ -12,6 +12,6 @@ export const INITIAL_PARTICIPANTS: string[] = [
   "Pritam",
   "Rahul",
   "Raunak",
-  "Siddarth",
+  "Siddharth",
 ].sort((a, b) => a.localeCompare(b));
 

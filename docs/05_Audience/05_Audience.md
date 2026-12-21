@@ -16,7 +16,7 @@ Initial Pre-Seeded Participants List (Sorted Alphabetically A-Z):
 11. Pritam
 12. Rahul
 13. Raunak
-14. Siddarth
+14. Siddharth
 
 
 ---
@@ -34,4 +34,4 @@ Initial Pre-Seeded Participants List (Sorted Alphabetically A-Z):
 11. Pritam
 12. Rahul
 13. Raunak
-14. Siddarth
+14. Siddharth
