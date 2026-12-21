@@ -52,7 +52,7 @@ export const EXPERIMENTS: ExperimentConfig[] = [
       posterSrc: "/videos/behavioural-test-1-poster.jpg",
       likeQuestion: "Would you download the app after watching this video?",
       ratingQuestion: "How would you rate on a scale of 1 to 10?",
-      anonymousNote: "Anonymous vote",
+      anonymousNote: "Your choice stays private",
     },
     variations: [
       {
