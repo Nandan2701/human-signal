@@ -1073,3 +1073,68 @@ export async function getNandanPrivateBreakdown(
     };
   });
 }
+
+/**
+ * Private admin-only helper to clear specific participants' votes for an experiment
+ * while keeping all participants and other votes intact.
+ */
+export async function resetParticipantVotes(
+  slug: string,
+  participantIds: string[]
+): Promise<NandanBreakdownPayload | null> {
+  const targetConfig = getExperimentConfigBySlug(slug);
+  if (!targetConfig || participantIds.length === 0) {
+    return getNandanPrivateBreakdown(slug);
+  }
+
+  const rSlug = ratingSlugFor(slug);
+
+  if (isSupabaseConfigured()) {
+    const { supabase, experimentId } = await getOrSyncExperimentId(slug);
+
+    await supabase
+      .from("votes")
+      .delete()
+      .eq("experiment_id", experimentId)
+      .in("participant_id", participantIds);
+
+    if (targetConfig.mode === "video-survey") {
+      const { data: ratingExp } = await supabase
+        .from("experiments")
+        .select("id")
+        .eq("slug", rSlug)
+        .maybeSingle();
+
+      if (ratingExp?.id) {
+        for (const pid of participantIds) {
+          await supabase
+            .from("participants")
+            .delete()
+            .eq("experiment_id", ratingExp.id)
+            .like("name", `${pid}:r%`);
+        }
+      }
+    }
+
+    return getNandanPrivateBreakdown(slug);
+  }
+
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    const idSet = new Set(participantIds);
+    db.votes = db.votes.filter(
+      (v) => !(v.experimentSlug === slug && idSet.has(v.participantId))
+    );
+    if (targetConfig.mode === "video-survey") {
+      db.participants = db.participants.filter(
+        (p) =>
+          !(
+            p.experimentSlug === rSlug &&
+            participantIds.some((pid) => p.name.startsWith(`${pid}:r`))
+          )
+      );
+    }
+    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+    return getNandanPrivateBreakdown(slug);
+  });
+}

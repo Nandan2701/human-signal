@@ -105,6 +105,27 @@ export function NandanDashboard({
     setData(null);
   }
 
+  async function handleResetVote(participantId: string) {
+    if (!data) return;
+    setRefreshing(true);
+    try {
+      const res = await fetch("/api/nandan", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: data.slug,
+          participantIds: [participantId],
+        }),
+      });
+      if (res.ok) {
+        const updated = (await res.json()) as NandanBreakdownPayload;
+        setData(updated);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   const filteredParticipants = useMemo(() => {
     if (!data) return [];
     return data.participants.filter((p) => {
@@ -337,16 +358,26 @@ export function NandanDashboard({
                   </div>
 
                   {p.hasVoted && p.choice ? (
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold ${
-                        isV1
-                          ? "bg-[#fff2ec] text-[#ff5a1f]"
-                          : "bg-[#ecfdf3] text-[#16a34a]"
-                      }`}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      {p.choiceLabel}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold ${
+                          isV1
+                            ? "bg-[#fff2ec] text-[#ff5a1f]"
+                            : "bg-[#ecfdf3] text-[#16a34a]"
+                        }`}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        {p.choiceLabel}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleResetVote(p.id)}
+                        disabled={refreshing}
+                        className="rounded-full border border-[#e7e5e0] bg-[#faf9f6] px-2.5 py-1 text-[11px] font-medium text-[#6e6d68] transition hover:border-red-300 hover:text-red-600 disabled:opacity-40"
+                      >
+                        Reset
+                      </button>
+                    </div>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f1ec] px-3 py-1 text-xs font-medium text-[#6e6d68]">
                       <Clock className="h-3.5 w-3.5" />
@@ -362,3 +393,4 @@ export function NandanDashboard({
     </main>
   );
 }
+

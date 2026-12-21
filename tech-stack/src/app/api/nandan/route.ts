@@ -5,7 +5,10 @@ import {
   NANDAN_COOKIE_NAME,
   verifySecretKey,
 } from "@/lib/auth/nandanAuth";
-import { getNandanPrivateBreakdown } from "@/lib/storage";
+import {
+  getNandanPrivateBreakdown,
+  resetParticipantVotes,
+} from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const preferredRegion = "bom1";
@@ -83,8 +86,45 @@ export async function POST(request: NextRequest) {
   }
 }
 
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = (await request.json()) as {
+      key?: string;
+      slug?: string;
+      participantIds?: string[];
+    };
+    const authorized = await isNandanAuthorized(body.key);
+    if (!authorized) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (!body.slug || !Array.isArray(body.participantIds)) {
+      return NextResponse.json(
+        { error: "Missing slug or participantIds." },
+        { status: 400 }
+      );
+    }
+
+    const breakdown = await resetParticipantVotes(
+      body.slug,
+      body.participantIds
+    );
+    if (!breakdown) {
+      return NextResponse.json(
+        { error: "Experiment not found" },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(breakdown, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  }
+}
+
 export async function DELETE() {
   const res = NextResponse.json({ ok: true });
   res.cookies.delete(NANDAN_COOKIE_NAME);
   return res;
 }
+
