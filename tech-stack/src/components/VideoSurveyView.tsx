@@ -49,7 +49,7 @@ export function VideoSurveyView({
   }
 
   return (
-    <section className="mx-auto flex h-[calc(100dvh-64px)] min-h-[580px] w-full max-w-2xl flex-col gap-2.5 px-4 pb-3 sm:px-6">
+    <section className="mx-auto flex h-[calc(100dvh-64px)] min-h-[600px] w-full max-w-2xl flex-col gap-2 px-4 pb-3 sm:px-6">
       {/* Top 60%: Video Player */}
       <div className="relative flex-[6] min-h-0 overflow-hidden rounded-3xl border border-[#e7e5e0] bg-[#141413] shadow-xs">
         <video
@@ -60,13 +60,15 @@ export function VideoSurveyView({
           preload="metadata"
           className="h-full w-full object-contain"
         />
-        <div className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-[#141413]/75 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-xs">
-          <ShieldCheck className="h-3.5 w-3.5 text-[#16a34a]" />
-          <span>{config.anonymousNote}</span>
-        </div>
       </div>
 
-      {/* Middle 20%: Question 1 — Did you like this video? (Yes / No side by side) */}
+      {/* Subtle caution line just below the video and above Question 1 */}
+      <p className="flex items-center justify-center gap-1.5 px-2 text-center text-[11px] font-medium text-[#6e6d68]">
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#16a34a]" />
+        <span>{config.anonymousNote}</span>
+      </p>
+
+      {/* Middle 20%: Question 1 — Would you download the app after watching this video? (Yes / No side by side) */}
       <div className="flex flex-[2] min-h-0 flex-col justify-center rounded-3xl border border-[#e7e5e0] bg-white px-4 py-2.5 shadow-2xs">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold tracking-[-0.015em] text-[#141413] sm:text-base">

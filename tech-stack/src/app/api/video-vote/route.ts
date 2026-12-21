@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { castAnonymousVideoVote } from "@/lib/storage";
+import { castNamedVideoVote } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const preferredRegion = "bom1";
 
 const VideoVoteSchema = z.object({
   slug: z.string().min(1),
-  voterToken: z.string().min(8).max(64),
+  participantId: z.string().min(1),
   liked: z.boolean(),
   rating: z.number().int().min(1).max(10),
 });
@@ -23,9 +23,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = await castAnonymousVideoVote(
+    const result = await castNamedVideoVote(
       parsed.data.slug,
-      parsed.data.voterToken,
+      parsed.data.participantId,
       parsed.data.liked,
       parsed.data.rating
     );
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
       {
         error:
           message === "VOTE_ALREADY_LOCKED"
-            ? "Your anonymous vote has already been recorded."
+            ? "Your vote has already been locked for this test."
             : message,
       },
       { status }

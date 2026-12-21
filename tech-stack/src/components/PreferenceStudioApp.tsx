@@ -35,6 +35,10 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const [gateReopened, setGateReopened] = useState(false);
   const [pendingVoteVariation, setPendingVoteVariation] =
     useState<VariationItem | null>(null);
+  const [pendingVideoVote, setPendingVideoVote] = useState<{
+    liked: boolean;
+    rating: number;
+  } | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeView, setActiveView] = useState<"compare" | DrawerTab>("compare");
@@ -47,10 +51,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const [history, setHistory] = useState<HistoryExperimentItem[]>([]);
 
   const storageKey = `hbs_participant_${data.slug}`;
-  const anonTokenKey = `hbs_anon_token_${data.slug}`;
   const globalNameKey = "hbs_last_participant_name";
   const isVideoSurvey = data.mode === "video-survey" && Boolean(data.videoSurvey);
-  const [anonToken, setAnonToken] = useState<string | null>(null);
   const inFlightSyncRef = useRef<Promise<ActiveExperimentPayload | null> | null>(
     null
   );
@@ -112,39 +114,15 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     [data.slug, storageKey]
   );
 
-  // Hydrate saved participant (or anonymous token for video surveys) on mount
+  // Hydrate saved participant on mount & fetch real UUIDs once in background
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("reset") === "1") {
       window.localStorage.removeItem(storageKey);
-      window.localStorage.removeItem(anonTokenKey);
       window.localStorage.removeItem(globalNameKey);
       window.history.replaceState({}, "", window.location.pathname);
-      if (isVideoSurvey) {
-        const freshToken =
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        window.localStorage.setItem(anonTokenKey, freshToken);
-        setAnonToken(freshToken);
-      }
       setGateHydrated(true);
       void refreshState(undefined, false);
-      return;
-    }
-
-    if (isVideoSurvey) {
-      let token = window.localStorage.getItem(anonTokenKey);
-      if (!token) {
-        token =
-          typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        window.localStorage.setItem(anonTokenKey, token);
-      }
-      setAnonToken(token);
-      setGateHydrated(true);
-      void refreshState(`anon:${token}`, true);
       return;
     }
 
@@ -169,25 +147,20 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       savedId && !savedId.startsWith("seed:") ? savedId : undefined,
       Boolean(match)
     );
-  }, [anonTokenKey, initialData.participants, isVideoSurvey, refreshState, storageKey]);
+  }, [initialData.participants, refreshState, storageKey]);
 
   // Live refresh every 6s only while tab is visible and viewing Results or Participants
   useEffect(() => {
-    const syncId = isVideoSurvey
-      ? anonToken
-        ? `anon:${anonToken}`
-        : undefined
-      : currentParticipant?.id;
-    if (!syncId) return;
+    if (!currentParticipant) return;
     if (activeView !== "results" && activeView !== "participants") return;
 
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void refreshState(syncId, false);
+        void refreshState(currentParticipant.id, false);
       }
     }, 6000);
     return () => window.clearInterval(timer);
-  }, [activeView, anonToken, currentParticipant, isVideoSurvey, refreshState]);
+  }, [activeView, currentParticipant, refreshState]);
 
   async function submitVoteForParticipant(
     participant: ParticipantStatus,
@@ -303,8 +276,16 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
 
     if (participant.hasVoted) {
       setPendingVoteVariation(null);
+      setPendingVideoVote(null);
       void refreshState(participant.id, true);
       setActiveView("results");
+      return;
+    }
+
+    if (pendingVideoVote) {
+      const target = pendingVideoVote;
+      setPendingVideoVote(null);
+      void submitVideoVoteForParticipant(participant, target.liked, target.rating);
       return;
     }
 
@@ -330,20 +311,14 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     await submitVoteForParticipant(currentParticipant, variation);
   }
 
-  async function handleSubmitVideoVote(liked: boolean, rating: number) {
+  async function submitVideoVoteForParticipant(
+    participant: ParticipantStatus,
+    liked: boolean,
+    rating: number
+  ) {
     if (isSubmittingVote || data.hasCurrentUserVoted) return;
     setIsSubmittingVote(true);
     setVoteError(null);
-
-    let token = anonToken ?? window.localStorage.getItem(anonTokenKey);
-    if (!token) {
-      token =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      window.localStorage.setItem(anonTokenKey, token);
-      setAnonToken(token);
-    }
 
     const previousState = data;
     const prevStats = data.videoStats ?? {
@@ -366,6 +341,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       currentUserChoice: liked ? "V1" : "V2",
       currentUserLiked: liked,
       currentUserRating: rating,
+      participants: prev.participants.map((p) =>
+        p.name.toLowerCase() === participant.name.toLowerCase()
+          ? { ...p, hasVoted: true }
+          : p
+      ),
       videoStats: {
         totalVotes: nextTotal,
         yesCount: prevStats.yesCount + (liked ? 1 : 0),
@@ -377,16 +357,31 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         },
       },
     }));
+    setPendingVideoVote(null);
     setActiveView("results");
 
     try {
+      let resolvedId = participant.id;
+      if (resolvedId.startsWith("seed:")) {
+        const fresh = await (inFlightSyncRef.current ??
+          refreshState(undefined, false));
+        const realMatch = fresh?.participants.find(
+          (p) => p.name.toLowerCase() === participant.name.toLowerCase()
+        );
+        if (realMatch) {
+          resolvedId = realMatch.id;
+          window.localStorage.setItem(storageKey, realMatch.id);
+          setCurrentParticipant({ ...realMatch, hasVoted: true });
+        }
+      }
+
       const res = await fetch("/api/video-vote", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         keepalive: true,
         body: JSON.stringify({
           slug: data.slug,
-          voterToken: token,
+          participantId: resolvedId,
           liked,
           rating,
         }),
@@ -395,7 +390,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
 
       if (!res.ok) {
         if (res.status === 409) {
-          await refreshState(`anon:${token}`, true);
+          await refreshState(resolvedId, true);
           return;
         }
         setData(previousState);
@@ -418,6 +413,18 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     }
   }
 
+  async function handleSubmitVideoVote(liked: boolean, rating: number) {
+    if (isSubmittingVote || data.hasCurrentUserVoted) return;
+
+    if (!currentParticipant) {
+      setPendingVideoVote({ liked, rating });
+      setGateDismissed(false);
+      return;
+    }
+
+    await submitVideoVoteForParticipant(currentParticipant, liked, rating);
+  }
+
   async function handleSelectDrawerTab(tab: DrawerTab) {
     if (tab === "history") {
       try {
@@ -430,21 +437,18 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         // Ignore transient failure
       }
     }
-    const syncId = isVideoSurvey
-      ? anonToken
-        ? `anon:${anonToken}`
-        : undefined
-      : currentParticipant?.id;
-    if (syncId && (tab === "results" || tab === "participants")) {
-      void refreshState(syncId, false);
+    if (currentParticipant && (tab === "results" || tab === "participants")) {
+      void refreshState(currentParticipant.id, false);
     }
     setActiveView(tab);
   }
 
   const showGate =
-    !isVideoSurvey &&
     gateHydrated &&
-    ((!currentParticipant && (!gateDismissed || Boolean(pendingVoteVariation))) ||
+    ((!currentParticipant &&
+      (!gateDismissed ||
+        Boolean(pendingVoteVariation) ||
+        Boolean(pendingVideoVote))) ||
       (Boolean(currentParticipant) &&
         !gateDismissed &&
         !data.hasCurrentUserVoted &&
@@ -459,12 +463,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         slug={data.slug}
         title={data.title}
         prompt={data.prompt}
-        isAnonymous={isVideoSurvey}
         compact={isVideoSurvey && effectiveView === "compare"}
         onOpenMenu={() => setDrawerOpen(true)}
         participantName={currentParticipant?.name}
         onOpenNameGate={
-          !isVideoSurvey && !data.hasCurrentUserVoted
+          !data.hasCurrentUserVoted
             ? () => {
                 setGateDismissed(false);
                 setGateReopened(true);
@@ -542,7 +545,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
           />
         )}
 
-      {effectiveView === "participants" && !isVideoSurvey && (
+      {effectiveView === "participants" && (
         <ParticipantsView
           participants={data.participants}
           onBack={() =>
@@ -565,7 +568,6 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         isOpen={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         hasVoted={data.hasCurrentUserVoted}
-        isAnonymous={isVideoSurvey}
         activeView={effectiveView}
         onSelectTab={handleSelectDrawerTab}
       />
@@ -586,8 +588,14 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
             setGateDismissed(true);
             setGateReopened(false);
             setPendingVoteVariation(null);
+            setPendingVideoVote(null);
           }}
-          pendingChoiceLabel={pendingVoteVariation?.label}
+          pendingChoiceLabel={
+            pendingVoteVariation?.label ??
+            (pendingVideoVote
+              ? `${pendingVideoVote.liked ? "Yes" : "No"} · ${pendingVideoVote.rating}/10`
+              : undefined)
+          }
         />
       )}
     </main>

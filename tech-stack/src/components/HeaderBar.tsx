@@ -7,7 +7,6 @@ interface HeaderBarProps {
   slug: string;
   title: string;
   prompt?: string;
-  isAnonymous?: boolean;
   compact?: boolean;
   onOpenMenu: () => void;
   participantName?: string;
@@ -18,7 +17,6 @@ export function HeaderBar({
   slug,
   title,
   prompt,
-  isAnonymous = false,
   compact = false,
   onOpenMenu,
   participantName,
@@ -72,11 +70,7 @@ export function HeaderBar({
             )}
           </button>
 
-          {isAnonymous ? (
-            <div className="rounded-full border border-[#bbf7d0] bg-[#ecfdf3] px-3 py-1.5 text-xs font-semibold text-[#16a34a]">
-              Anonymous Vote
-            </div>
-          ) : participantName ? (
+          {participantName ? (
             onOpenNameGate ? (
               <button
                 type="button"

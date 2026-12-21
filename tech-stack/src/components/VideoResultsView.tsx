@@ -52,7 +52,7 @@ export function VideoResultsView({
           </span>
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#ff5a1f]">
-              Anonymous Vote Recorded · {dateLabel}
+              Vote Recorded · {dateLabel}
             </p>
             <h2 className="mt-0.5 text-base font-semibold tracking-[-0.015em] text-[#141413] sm:text-lg">
               {title}
@@ -108,7 +108,7 @@ export function VideoResultsView({
       {/* Yes vs No Split Bar */}
       <div className="rounded-3xl border border-[#e7e5e0] bg-white p-5">
         <div className="flex items-center justify-between text-sm font-semibold text-[#141413]">
-          <span>Did you like this video?</span>
+          <span>Would you download the app after watching this video?</span>
           <span className="font-mono text-xs tabular-nums text-[#6e6d68]">
             {stats.yesCount} Yes · {stats.noCount} No
           </span>

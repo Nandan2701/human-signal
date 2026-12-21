@@ -50,9 +50,10 @@ export const EXPERIMENTS: ExperimentConfig[] = [
     videoSurvey: {
       videoSrc: "/videos/behavioural-test-1.mp4",
       posterSrc: "/videos/behavioural-test-1-poster.jpg",
-      likeQuestion: "Did you like this video?",
-      ratingQuestion: "How would you rate this video on a scale of 1 to 10?",
-      anonymousNote: "Anonymous vote — your identity is never recorded.",
+      likeQuestion: "Would you download the app after watching this video?",
+      ratingQuestion: "How would you rate on a scale of 1 to 10?",
+      anonymousNote:
+        "Your vote will not be leaked — only whether you voted is recorded.",
     },
     variations: [
       {
