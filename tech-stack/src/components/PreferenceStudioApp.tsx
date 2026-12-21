@@ -130,26 +130,38 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     }
 
     const savedId = window.localStorage.getItem(storageKey);
+    const savedName = window.localStorage.getItem(globalNameKey);
     const hasLocalVotedFlag = window.localStorage.getItem(votedStorageKey) === "1";
 
-    if (savedId && !savedId.startsWith("seed:") && hasLocalVotedFlag) {
-      const savedName = window.localStorage.getItem(globalNameKey);
-      const match =
-        initialData.participants.find((p) => p.id === savedId) ??
-        (savedName
-          ? initialData.participants.find(
-              (p) => p.name.toLowerCase() === savedName.toLowerCase()
-            )
-          : undefined);
-      if (match) {
+    const match =
+      (savedId && !savedId.startsWith("seed:")
+        ? initialData.participants.find((p) => p.id === savedId)
+        : undefined) ??
+      (savedName
+        ? initialData.participants.find(
+            (p) => p.name.toLowerCase() === savedName.toLowerCase()
+          )
+        : undefined);
+
+    if (savedId && !savedId.startsWith("seed:")) {
+      if (hasLocalVotedFlag && match) {
         setCurrentParticipant(match);
+        setGateHydrated(true);
       }
-      setGateHydrated(true);
       void refreshState(savedId, true).then((fresh) => {
-        if (!fresh?.hasCurrentUserVoted) {
+        if (fresh?.hasCurrentUserVoted) {
+          window.localStorage.setItem(votedStorageKey, "1");
+          const matched =
+            fresh.participants.find((p) => p.id === savedId) ?? match;
+          if (matched) {
+            setCurrentParticipant(matched);
+          }
+          setActiveView("results");
+        } else {
           window.localStorage.removeItem(votedStorageKey);
           setCurrentParticipant(null);
         }
+        setGateHydrated(true);
       });
       return;
     }
