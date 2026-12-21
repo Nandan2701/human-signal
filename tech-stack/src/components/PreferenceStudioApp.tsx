@@ -114,40 +114,17 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     [data.slug, storageKey]
   );
 
-  // Hydrate saved participant on mount & fetch real UUIDs once in background
+  // Always open the name picker pop-up on every visit and sync fresh participants in background
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("reset") === "1") {
       window.localStorage.removeItem(storageKey);
       window.localStorage.removeItem(globalNameKey);
       window.history.replaceState({}, "", window.location.pathname);
-      setGateHydrated(true);
-      void refreshState(undefined, false);
-      return;
-    }
-
-    const savedId = window.localStorage.getItem(storageKey);
-    const savedName = window.localStorage.getItem(globalNameKey);
-
-    const match =
-      (savedId && !savedId.startsWith("seed:")
-        ? initialData.participants.find((p) => p.id === savedId)
-        : undefined) ??
-      (savedName
-        ? initialData.participants.find(
-            (p) => p.name.toLowerCase() === savedName.toLowerCase()
-          )
-        : undefined);
-
-    if (match) {
-      setCurrentParticipant(match);
     }
     setGateHydrated(true);
-    void refreshState(
-      savedId && !savedId.startsWith("seed:") ? savedId : undefined,
-      Boolean(match)
-    );
-  }, [initialData.participants, refreshState, storageKey]);
+    void refreshState(undefined, false);
+  }, [refreshState, storageKey]);
 
   // Live refresh every 6s only while tab is visible and viewing Results or Participants
   useEffect(() => {
@@ -488,6 +465,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         <VideoSurveyView
           config={data.videoSurvey}
           hasVoted={data.hasCurrentUserVoted}
+          hasSelectedParticipant={Boolean(currentParticipant)}
+          onRequireParticipant={() => setGateDismissed(false)}
           lockedLiked={data.currentUserLiked}
           lockedRating={data.currentUserRating}
           isSubmitting={isSubmittingVote}

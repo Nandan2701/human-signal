@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { BarChart3, Check, Lock, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
+import { BarChart3, Check, Lock, Play, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
 import type { VideoSurveyConfig } from "@/config/experiments";
 
 interface VideoSurveyViewProps {
   config: VideoSurveyConfig;
   hasVoted: boolean;
+  hasSelectedParticipant: boolean;
+  onRequireParticipant: () => void;
   lockedLiked?: boolean;
   lockedRating?: number;
   isSubmitting: boolean;
@@ -20,6 +22,8 @@ const ROW_TWO = [6, 7, 8, 9, 10];
 export function VideoSurveyView({
   config,
   hasVoted,
+  hasSelectedParticipant,
+  onRequireParticipant,
   lockedLiked,
   lockedRating,
   isSubmitting,
@@ -28,6 +32,7 @@ export function VideoSurveyView({
 }: VideoSurveyViewProps) {
   const [selectedLiked, setSelectedLiked] = useState<boolean | null>(null);
   const [selectedRating, setSelectedRating] = useState<number | null>(null);
+  const [videoActivated, setVideoActivated] = useState(false);
 
   const effectiveLiked = hasVoted ? (lockedLiked ?? null) : selectedLiked;
   const effectiveRating = hasVoted ? (lockedRating ?? null) : selectedRating;
@@ -35,6 +40,10 @@ export function VideoSurveyView({
   function handleSelectLiked(value: boolean) {
     if (hasVoted || isSubmitting) return;
     setSelectedLiked(value);
+    if (!hasSelectedParticipant) {
+      onRequireParticipant();
+      return;
+    }
     if (selectedRating !== null) {
       onSubmitVote(value, selectedRating);
     }
@@ -43,6 +52,10 @@ export function VideoSurveyView({
   function handleSelectRating(score: number) {
     if (hasVoted || isSubmitting) return;
     setSelectedRating(score);
+    if (!hasSelectedParticipant) {
+      onRequireParticipant();
+      return;
+    }
     if (selectedLiked !== null) {
       onSubmitVote(selectedLiked, score);
     }
@@ -50,16 +63,37 @@ export function VideoSurveyView({
 
   return (
     <section className="mx-auto flex h-[calc(100dvh-64px)] min-h-[600px] w-full max-w-2xl flex-col gap-2 px-4 pb-3 sm:px-6">
-      {/* Top 60%: Video Player */}
+      {/* Top 60%: Click-to-load Video Player (0 video bytes fetched until clicked) */}
       <div className="relative flex-[6] min-h-0 overflow-hidden rounded-3xl border border-[#e7e5e0] bg-[#141413] shadow-xs">
-        <video
-          src={config.videoSrc}
-          poster={config.posterSrc}
-          controls
-          playsInline
-          preload="metadata"
-          className="h-full w-full object-contain"
-        />
+        {videoActivated ? (
+          <video
+            src={config.videoSrc}
+            poster={config.posterSrc}
+            autoPlay
+            controls
+            playsInline
+            preload="auto"
+            className="h-full w-full object-contain"
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setVideoActivated(true)}
+            aria-label="Play video"
+            className="group relative flex h-full w-full items-center justify-center focus:outline-none"
+          >
+            {config.posterSrc && (
+              <img
+                src={config.posterSrc}
+                alt="Video preview"
+                className="h-full w-full object-contain"
+              />
+            )}
+            <span className="absolute flex h-16 w-16 items-center justify-center rounded-full bg-[#141413]/80 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-xs transition group-hover:scale-105 group-hover:bg-[#ff5a1f]">
+              <Play className="ml-1 h-7 w-7 fill-current" />
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Subtle caution line just below the video and above Question 1 */}
