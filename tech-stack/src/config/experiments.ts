@@ -1,5 +1,14 @@
 export type VariationId = "V1" | "V2" | "V3" | "V4";
 export type VariationKind = "text" | "image" | "color" | "card";
+export type ExperimentMode = "comparison" | "video-survey";
+
+export interface VideoSurveyConfig {
+  videoSrc: string;
+  posterSrc?: string;
+  likeQuestion: string;
+  ratingQuestion: string;
+  anonymousNote: string;
+}
 
 export interface VariationItem {
   id: VariationId;
@@ -16,26 +25,56 @@ export interface VariationItem {
 
 export interface ExperimentConfig {
   slug: string;
+  mode?: ExperimentMode;
   title: string;
   prompt?: string;
   dateLabel: string;
   isActive: boolean;
+  videoSurvey?: VideoSurveyConfig;
   variations: VariationItem[];
   archivedSeedVotes?: Record<VariationId, number>;
 }
 
 /**
  * Code-driven Experiment Registry.
- * Follows Variation workflow/showing variations:
- * - Single clear headline asking which variation they prefer (no subheadline)
- * - Clean, direct options with zero unnecessary filler text
+ * - Active test appears on the home page (/).
+ * - Earlier tests remain live in History (/test/[slug]) so new visitors can still vote.
  */
 export const EXPERIMENTS: ExperimentConfig[] = [
   {
+    slug: "video-audience-feedback",
+    mode: "video-survey",
+    title: "Video Audience Feedback",
+    dateLabel: "Dec 21, 2026",
+    isActive: true,
+    videoSurvey: {
+      videoSrc: "/videos/behavioural-test-1.mp4",
+      posterSrc: "/videos/behavioural-test-1-poster.jpg",
+      likeQuestion: "Did you like this video?",
+      ratingQuestion: "How would you rate this video on a scale of 1 to 10?",
+      anonymousNote: "Anonymous vote — your identity is never recorded.",
+    },
+    variations: [
+      {
+        id: "V1",
+        label: "Yes",
+        kind: "text",
+        headline: "Yes",
+      },
+      {
+        id: "V2",
+        label: "No",
+        kind: "text",
+        headline: "No",
+      },
+    ],
+  },
+  {
     slug: "growth-consistency-vs-improvement",
+    mode: "comparison",
     title: "Which is more important for growth?",
     dateLabel: "Dec 20, 2026",
-    isActive: true,
+    isActive: false,
     variations: [
       {
         id: "V1",

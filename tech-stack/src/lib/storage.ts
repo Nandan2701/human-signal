@@ -19,6 +19,7 @@ import type {
   NandanBreakdownPayload,
   ParticipantStatus,
   PrivateParticipantVote,
+  VideoSurveyStats,
   VoteTallies,
 } from "@/lib/types";
 
@@ -138,6 +139,60 @@ function computeTalliesFromVotes(
   return tallies;
 }
 
+function parseAnonRating(participantName?: string): number | undefined {
+  if (!participantName) return undefined;
+  const match = participantName.match(/^anon:[^:]+:r(\d{1,2})$/);
+  if (!match) return undefined;
+  const rating = Number(match[1]);
+  return Number.isInteger(rating) && rating >= 1 && rating <= 10
+    ? rating
+    : undefined;
+}
+
+function parseAnonToken(participantName?: string): string | undefined {
+  if (!participantName) return undefined;
+  const match = participantName.match(/^anon:([^:]+):r\d{1,2}$/);
+  return match?.[1];
+}
+
+function computeVideoSurveyStats(
+  votes: Array<{ participantId: string; choice: VariationId }>,
+  participantNameById: Map<string, string>
+): VideoSurveyStats {
+  const ratingDistribution: Record<number, number> = {};
+  for (let i = 1; i <= 10; i++) {
+    ratingDistribution[i] = 0;
+  }
+
+  let yesCount = 0;
+  let noCount = 0;
+  let ratingSum = 0;
+  let ratingCount = 0;
+
+  for (const v of votes) {
+    if (v.choice === "V1") yesCount += 1;
+    else if (v.choice === "V2") noCount += 1;
+
+    const rating = parseAnonRating(participantNameById.get(v.participantId));
+    if (rating !== undefined) {
+      ratingDistribution[rating] = (ratingDistribution[rating] ?? 0) + 1;
+      ratingSum += rating;
+      ratingCount += 1;
+    }
+  }
+
+  const averageRating =
+    ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 10) / 10 : 0;
+
+  return {
+    totalVotes: votes.length,
+    yesCount,
+    noCount,
+    averageRating,
+    ratingDistribution,
+  };
+}
+
 /**
  * Pure static initial payload for instant Edge CDN HTML rendering (<50ms).
  * Never touches the database during page render.
@@ -153,17 +208,23 @@ export function getStaticExperimentShell(
     return null;
   }
 
+  const isVideoSurvey = targetConfig.mode === "video-survey";
+
   return {
     slug: targetConfig.slug,
+    mode: targetConfig.mode ?? "comparison",
     title: targetConfig.title,
     prompt: targetConfig.prompt,
     dateLabel: targetConfig.dateLabel,
+    videoSurvey: targetConfig.videoSurvey,
     variations: targetConfig.variations,
-    participants: INITIAL_PARTICIPANTS.map((name) => ({
-      id: `seed:${name}`,
-      name,
-      hasVoted: false,
-    })),
+    participants: isVideoSurvey
+      ? []
+      : INITIAL_PARTICIPANTS.map((name) => ({
+          id: `seed:${name}`,
+          name,
+          hasVoted: false,
+        })),
     hasCurrentUserVoted: false,
   };
 }
@@ -220,24 +281,26 @@ async function getOrSyncExperimentId(slug: string) {
 
   warmExperimentCache.set(slug, experimentId);
 
-  // Seed initial participants in 1 check + 1 batch insert if missing
-  const { data: currentParts } = await supabase
-    .from("participants")
-    .select("name")
-    .eq("experiment_id", experimentId);
-
-  const existingSet = new Set(
-    (currentParts ?? []).map((p) => p.name.trim().toLowerCase())
-  );
-
-  const toInsert = INITIAL_PARTICIPANTS.filter(
-    (name) => !existingSet.has(name.toLowerCase())
-  ).map((name) => ({ experiment_id: experimentId, name }));
-
-  if (toInsert.length > 0) {
-    await supabase
+  if (targetConfig.mode !== "video-survey") {
+    // Seed initial participants in 1 check + 1 batch insert if missing
+    const { data: currentParts } = await supabase
       .from("participants")
-      .upsert(toInsert, { onConflict: "experiment_id,name" });
+      .select("name")
+      .eq("experiment_id", experimentId);
+
+    const existingSet = new Set(
+      (currentParts ?? []).map((p) => p.name.trim().toLowerCase())
+    );
+
+    const toInsert = INITIAL_PARTICIPANTS.filter(
+      (name) => !existingSet.has(name.toLowerCase())
+    ).map((name) => ({ experiment_id: experimentId, name }));
+
+    if (toInsert.length > 0) {
+      await supabase
+        .from("participants")
+        .upsert(toInsert, { onConflict: "experiment_id,name" });
+    }
   }
 
   return { supabase, experimentId };
@@ -274,7 +337,7 @@ export async function getExperimentState(
       choice: string;
     }> | null;
 
-    if (!joined || !parts || parts.length === 0) {
+    if (!joined || (!parts && targetConfig.mode !== "video-survey") || (targetConfig.mode !== "video-survey" && (!parts || parts.length === 0))) {
       const { experimentId } = await getOrSyncExperimentId(targetConfig.slug);
       const [pRes, vRes] = await Promise.all([
         supabase
@@ -296,6 +359,45 @@ export async function getExperimentState(
       warmExperimentCache.set(targetConfig.slug, joined.id as string);
     }
 
+    if (targetConfig.mode === "video-survey") {
+      const nameById = new Map((parts ?? []).map((p) => [p.id, p.name]));
+      const normalizedVotes = (votes ?? []).map((v) => ({
+        participantId: v.participant_id,
+        choice: v.choice as VariationId,
+      }));
+      const cleanToken = participantId?.replace(/^anon:/, "");
+      const userVoteRow = cleanToken
+        ? normalizedVotes.find(
+            (v) => parseAnonToken(nameById.get(v.participantId)) === cleanToken
+          )
+        : undefined;
+      const hasCurrentUserVoted = Boolean(userVoteRow);
+      const userRating = userVoteRow
+        ? parseAnonRating(nameById.get(userVoteRow.participantId))
+        : undefined;
+
+      return {
+        slug: targetConfig.slug,
+        mode: "video-survey",
+        title: targetConfig.title,
+        prompt: targetConfig.prompt,
+        dateLabel: targetConfig.dateLabel,
+        videoSurvey: targetConfig.videoSurvey,
+        variations: targetConfig.variations,
+        participants: [],
+        hasCurrentUserVoted,
+        currentUserChoice: userVoteRow?.choice,
+        currentUserLiked: userVoteRow ? userVoteRow.choice === "V1" : undefined,
+        currentUserRating: userRating,
+        tallies: hasCurrentUserVoted
+          ? computeTalliesFromVotes(normalizedVotes)
+          : undefined,
+        videoStats: hasCurrentUserVoted
+          ? computeVideoSurveyStats(normalizedVotes, nameById)
+          : undefined,
+      };
+    }
+
     const votedSet = new Set((votes ?? []).map((v) => v.participant_id));
     const participants: ParticipantStatus[] = (parts ?? [])
       .map((p) => ({
@@ -312,9 +414,11 @@ export async function getExperimentState(
 
     return {
       slug: targetConfig.slug,
+      mode: targetConfig.mode ?? "comparison",
       title: targetConfig.title,
       prompt: targetConfig.prompt,
       dateLabel: targetConfig.dateLabel,
+      videoSurvey: targetConfig.videoSurvey,
       variations: targetConfig.variations,
       participants,
       hasCurrentUserVoted,
@@ -329,17 +433,58 @@ export async function getExperimentState(
 
   return withFileLock(async () => {
     const db = await readLocalDb();
-    const changed = await ensureExperimentParticipantsLocal(
-      db,
-      targetConfig.slug
-    );
-    if (changed) {
-      await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+    if (targetConfig.mode !== "video-survey") {
+      const changed = await ensureExperimentParticipantsLocal(
+        db,
+        targetConfig.slug
+      );
+      if (changed) {
+        await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+      }
     }
 
     const expVotes = db.votes.filter(
       (v) => v.experimentSlug === targetConfig.slug
     );
+
+    if (targetConfig.mode === "video-survey") {
+      const expParts = db.participants.filter(
+        (p) => p.experimentSlug === targetConfig.slug
+      );
+      const nameById = new Map(expParts.map((p) => [p.id, p.name]));
+      const cleanToken = participantId?.replace(/^anon:/, "");
+      const userVoteRow = cleanToken
+        ? expVotes.find(
+            (v) => parseAnonToken(nameById.get(v.participantId)) === cleanToken
+          )
+        : undefined;
+      const hasCurrentUserVoted = Boolean(userVoteRow);
+      const userRating = userVoteRow
+        ? parseAnonRating(nameById.get(userVoteRow.participantId))
+        : undefined;
+
+      return {
+        slug: targetConfig.slug,
+        mode: "video-survey",
+        title: targetConfig.title,
+        prompt: targetConfig.prompt,
+        dateLabel: targetConfig.dateLabel,
+        videoSurvey: targetConfig.videoSurvey,
+        variations: targetConfig.variations,
+        participants: [],
+        hasCurrentUserVoted,
+        currentUserChoice: userVoteRow?.choice,
+        currentUserLiked: userVoteRow ? userVoteRow.choice === "V1" : undefined,
+        currentUserRating: userRating,
+        tallies: hasCurrentUserVoted
+          ? computeTalliesFromVotes(expVotes)
+          : undefined,
+        videoStats: hasCurrentUserVoted
+          ? computeVideoSurveyStats(expVotes, nameById)
+          : undefined,
+      };
+    }
+
     const votedSet = new Set(expVotes.map((v) => v.participantId));
 
     const participants: ParticipantStatus[] = db.participants
@@ -358,9 +503,11 @@ export async function getExperimentState(
 
     return {
       slug: targetConfig.slug,
+      mode: targetConfig.mode ?? "comparison",
       title: targetConfig.title,
       prompt: targetConfig.prompt,
       dateLabel: targetConfig.dateLabel,
+      videoSurvey: targetConfig.videoSurvey,
       variations: targetConfig.variations,
       participants,
       hasCurrentUserVoted,
@@ -567,6 +714,140 @@ export async function castLockedVote(
   });
 }
 
+export async function castAnonymousVideoVote(
+  slug: string,
+  voterToken: string,
+  liked: boolean,
+  rating: number
+): Promise<{ tallies: VoteTallies; videoStats: VideoSurveyStats }> {
+  const targetConfig = getExperimentConfigBySlug(slug);
+  if (!targetConfig || targetConfig.mode !== "video-survey") {
+    throw new Error("Video survey experiment not found.");
+  }
+
+  const cleanToken = voterToken.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  if (cleanToken.length < 8) {
+    throw new Error("Invalid anonymous voter token.");
+  }
+  if (!Number.isInteger(rating) || rating < 1 || rating > 10) {
+    throw new Error("Rating must be between 1 and 10.");
+  }
+
+  const choice: VariationId = liked ? "V1" : "V2";
+  const anonName = `anon:${cleanToken}:r${rating}`;
+
+  if (isSupabaseConfigured()) {
+    const { supabase, experimentId } = await getOrSyncExperimentId(slug);
+
+    // Check if this anonymous token already cast a vote
+    const { data: existingParts } = await supabase
+      .from("participants")
+      .select("id, name")
+      .eq("experiment_id", experimentId)
+      .like("name", `anon:${cleanToken}:%`);
+
+    if (existingParts && existingParts.length > 0) {
+      const existingIds = existingParts.map((p) => p.id as string);
+      const { data: existingVotes } = await supabase
+        .from("votes")
+        .select("id")
+        .eq("experiment_id", experimentId)
+        .in("participant_id", existingIds);
+
+      if (existingVotes && existingVotes.length > 0) {
+        throw new Error("VOTE_ALREADY_LOCKED");
+      }
+    }
+
+    const { data: insertedPart, error: partErr } = await supabase
+      .from("participants")
+      .insert({ experiment_id: experimentId, name: anonName })
+      .select("id")
+      .single();
+
+    if (partErr || !insertedPart) {
+      throw new Error(partErr?.message || "Failed to record anonymous vote.");
+    }
+
+    const { error: voteErr } = await supabase.rpc("cast_human_vote", {
+      p_experiment_slug: slug,
+      p_participant_id: insertedPart.id,
+      p_choice: choice,
+    });
+
+    if (voteErr) {
+      if (voteErr.message.includes("VOTE_ALREADY_LOCKED")) {
+        throw new Error("VOTE_ALREADY_LOCKED");
+      }
+      throw new Error(voteErr.message);
+    }
+
+    const [pRes, vRes] = await Promise.all([
+      supabase
+        .from("participants")
+        .select("id, name")
+        .eq("experiment_id", experimentId),
+      supabase
+        .from("votes")
+        .select("participant_id, choice")
+        .eq("experiment_id", experimentId),
+    ]);
+
+    const nameById = new Map(
+      (pRes.data ?? []).map((p) => [p.id as string, p.name as string])
+    );
+    const normalizedVotes = (vRes.data ?? []).map((v) => ({
+      participantId: v.participant_id as string,
+      choice: v.choice as VariationId,
+    }));
+
+    return {
+      tallies: computeTalliesFromVotes(normalizedVotes),
+      videoStats: computeVideoSurveyStats(normalizedVotes, nameById),
+    };
+  }
+
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    const expParts = db.participants.filter((p) => p.experimentSlug === slug);
+    const expVotes = db.votes.filter((v) => v.experimentSlug === slug);
+    const nameById = new Map(expParts.map((p) => [p.id, p.name]));
+
+    const alreadyVoted = expVotes.some(
+      (v) => parseAnonToken(nameById.get(v.participantId)) === cleanToken
+    );
+    if (alreadyVoted) {
+      throw new Error("VOTE_ALREADY_LOCKED");
+    }
+
+    const participantId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    db.participants.push({
+      id: participantId,
+      experimentSlug: slug,
+      name: anonName,
+      createdAt: now,
+    });
+    db.votes.push({
+      id: crypto.randomUUID(),
+      experimentSlug: slug,
+      participantId,
+      choice,
+      createdAt: now,
+    });
+
+    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+
+    const updatedVotes = db.votes.filter((v) => v.experimentSlug === slug);
+    nameById.set(participantId, anonName);
+
+    return {
+      tallies: computeTalliesFromVotes(updatedVotes),
+      videoStats: computeVideoSurveyStats(updatedVotes, nameById),
+    };
+  });
+}
+
 export async function getAllExperimentsHistory(): Promise<HistoryExperimentItem[]> {
   if (isSupabaseConfigured()) {
     const supabase = createSupabaseAdmin();
@@ -602,6 +883,7 @@ export async function getAllExperimentsHistory(): Promise<HistoryExperimentItem[
 
       return {
         slug: exp.slug,
+        mode: exp.mode ?? "comparison",
         title: exp.title,
         prompt: exp.prompt,
         dateLabel: exp.dateLabel,
@@ -617,6 +899,7 @@ export async function getAllExperimentsHistory(): Promise<HistoryExperimentItem[
     const dbVotes = db.votes.filter((v) => v.experimentSlug === exp.slug);
     return {
       slug: exp.slug,
+      mode: exp.mode ?? "comparison",
       title: exp.title,
       prompt: exp.prompt,
       dateLabel: exp.dateLabel,
@@ -676,7 +959,7 @@ export async function getNandanPrivateBreakdown(
       created_at: string;
     }> | null;
 
-    if (!joined || !parts || parts.length === 0) {
+    if (!joined || (!parts && targetConfig.mode !== "video-survey") || (targetConfig.mode !== "video-survey" && (!parts || parts.length === 0))) {
       const { experimentId } = await getOrSyncExperimentId(targetConfig.slug);
       const [pRes, vRes] = await Promise.all([
         supabase
@@ -708,9 +991,26 @@ export async function getNandanPrivateBreakdown(
       });
     }
 
+    let anonIdx = 0;
     const participants: PrivateParticipantVote[] = (parts ?? [])
       .map((p) => {
         const vote = voteByParticipant.get(p.id);
+        if (targetConfig.mode === "video-survey") {
+          const rating = parseAnonRating(p.name);
+          anonIdx += 1;
+          const likeLabel = vote?.choice === "V1" ? "Yes" : vote?.choice === "V2" ? "No" : undefined;
+          return {
+            id: p.id,
+            name: `Anonymous #${anonIdx}`,
+            hasVoted: Boolean(vote),
+            choice: vote?.choice,
+            choiceLabel:
+              likeLabel && rating !== undefined
+                ? `${likeLabel} · ${rating}/10`
+                : likeLabel,
+            votedAt: vote?.created_at,
+          };
+        }
         return {
           id: p.id,
           name: p.name,
@@ -737,7 +1037,9 @@ export async function getNandanPrivateBreakdown(
 
   return withFileLock(async () => {
     const db = await readLocalDb();
-    await ensureExperimentParticipantsLocal(db, targetConfig.slug);
+    if (targetConfig.mode !== "video-survey") {
+      await ensureExperimentParticipantsLocal(db, targetConfig.slug);
+    }
 
     const expVotes = db.votes.filter(
       (v) => v.experimentSlug === targetConfig.slug
@@ -746,10 +1048,27 @@ export async function getNandanPrivateBreakdown(
       expVotes.map((v) => [v.participantId, v])
     );
 
+    let anonIdx = 0;
     const participants: PrivateParticipantVote[] = db.participants
       .filter((p) => p.experimentSlug === targetConfig.slug)
       .map((p) => {
         const vote = voteByParticipant.get(p.id);
+        if (targetConfig.mode === "video-survey") {
+          const rating = parseAnonRating(p.name);
+          anonIdx += 1;
+          const likeLabel = vote?.choice === "V1" ? "Yes" : vote?.choice === "V2" ? "No" : undefined;
+          return {
+            id: p.id,
+            name: `Anonymous #${anonIdx}`,
+            hasVoted: Boolean(vote),
+            choice: vote?.choice,
+            choiceLabel:
+              likeLabel && rating !== undefined
+                ? `${likeLabel} · ${rating}/10`
+                : likeLabel,
+            votedAt: vote?.createdAt,
+          };
+        }
         return {
           id: p.id,
           name: p.name,

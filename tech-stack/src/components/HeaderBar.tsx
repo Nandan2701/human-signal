@@ -7,6 +7,8 @@ interface HeaderBarProps {
   slug: string;
   title: string;
   prompt?: string;
+  isAnonymous?: boolean;
+  compact?: boolean;
   onOpenMenu: () => void;
   participantName?: string;
   onOpenNameGate?: () => void;
@@ -16,6 +18,8 @@ export function HeaderBar({
   slug,
   title,
   prompt,
+  isAnonymous = false,
+  compact = false,
   onOpenMenu,
   participantName,
   onOpenNameGate,
@@ -34,7 +38,11 @@ export function HeaderBar({
   }
 
   return (
-    <header className="mx-auto w-full max-w-4xl px-4 pb-5 pt-5 sm:px-6 sm:pt-8">
+    <header
+      className={`mx-auto w-full max-w-4xl px-4 sm:px-6 ${
+        compact ? "pb-2 pt-3" : "pb-5 pt-5 sm:pt-8"
+      }`}
+    >
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -64,7 +72,11 @@ export function HeaderBar({
             )}
           </button>
 
-          {participantName ? (
+          {isAnonymous ? (
+            <div className="rounded-full border border-[#bbf7d0] bg-[#ecfdf3] px-3 py-1.5 text-xs font-semibold text-[#16a34a]">
+              Anonymous Vote
+            </div>
+          ) : participantName ? (
             onOpenNameGate ? (
               <button
                 type="button"
@@ -99,16 +111,18 @@ export function HeaderBar({
         </div>
       </div>
 
-      <div className="mt-6 text-center sm:mt-8">
-        <h1 className="mx-auto max-w-xl text-2xl font-semibold leading-tight tracking-[-0.025em] text-[#141413] sm:text-4xl">
-          {title}
-        </h1>
-        {prompt && (
-          <p className="mx-auto mt-2.5 max-w-xl text-[15px] leading-relaxed tracking-[0.005em] text-[#6e6d68] sm:text-base">
-            {prompt}
-          </p>
-        )}
-      </div>
+      {!compact && (
+        <div className="mt-6 text-center sm:mt-8">
+          <h1 className="mx-auto max-w-xl text-2xl font-semibold leading-tight tracking-[-0.025em] text-[#141413] sm:text-4xl">
+            {title}
+          </h1>
+          {prompt && (
+            <p className="mx-auto mt-2.5 max-w-xl text-[15px] leading-relaxed tracking-[0.005em] text-[#6e6d68] sm:text-base">
+              {prompt}
+            </p>
+          )}
+        </div>
+      )}
     </header>
   );
 }

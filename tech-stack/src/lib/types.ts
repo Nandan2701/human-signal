@@ -1,4 +1,9 @@
-import type { VariationId, VariationItem } from "@/config/experiments";
+import type {
+  ExperimentMode,
+  VariationId,
+  VariationItem,
+  VideoSurveyConfig,
+} from "@/config/experiments";
 
 export interface ParticipantStatus {
   id: string;
@@ -10,27 +15,42 @@ export type VoteTallies = Record<VariationId, number> & {
   total: number;
 };
 
+export interface VideoSurveyStats {
+  totalVotes: number;
+  yesCount: number;
+  noCount: number;
+  averageRating: number;
+  ratingDistribution: Record<number, number>;
+}
+
 export interface ActiveExperimentPayload {
   slug: string;
+  mode?: ExperimentMode;
   title: string;
   prompt?: string;
   dateLabel: string;
+  videoSurvey?: VideoSurveyConfig;
   variations: VariationItem[];
   participants: ParticipantStatus[];
   hasCurrentUserVoted: boolean;
   currentUserChoice?: VariationId;
+  currentUserLiked?: boolean;
+  currentUserRating?: number;
   /** Strictly undefined until the current participant casts their vote */
   tallies?: VoteTallies;
+  videoStats?: VideoSurveyStats;
 }
 
 export interface HistoryExperimentItem {
   slug: string;
+  mode?: ExperimentMode;
   title: string;
   prompt?: string;
   dateLabel: string;
   isActive: boolean;
   variations: VariationItem[];
   tallies: VoteTallies;
+  videoStats?: VideoSurveyStats;
 }
 
 export interface PrivateParticipantVote {

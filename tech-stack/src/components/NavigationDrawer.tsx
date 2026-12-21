@@ -8,6 +8,7 @@ interface NavigationDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   hasVoted: boolean;
+  isAnonymous?: boolean;
   activeView: "compare" | DrawerTab;
   onSelectTab: (tab: DrawerTab) => void;
 }
@@ -16,6 +17,7 @@ export function NavigationDrawer({
   isOpen,
   onClose,
   hasVoted,
+  isAnonymous = false,
   activeView,
   onSelectTab,
 }: NavigationDrawerProps) {
@@ -33,17 +35,21 @@ export function NavigationDrawer({
           {
             id: "results" as const,
             label: "Results",
-            subtitle: "Live graph & PDF export",
+            subtitle: isAnonymous ? "Live audience score" : "Live graph & PDF export",
             icon: BarChart3,
           },
         ]
       : []),
-    {
-      id: "participants",
-      label: "Participants",
-      subtitle: "Voted vs. not voted",
-      icon: Users,
-    },
+    ...(!isAnonymous
+      ? [
+          {
+            id: "participants" as const,
+            label: "Participants",
+            subtitle: "Voted vs. not voted",
+            icon: Users,
+          },
+        ]
+      : []),
     {
       id: "history",
       label: "History",
