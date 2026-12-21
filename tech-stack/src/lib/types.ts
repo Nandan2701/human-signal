@@ -33,3 +33,22 @@ export interface HistoryExperimentItem {
   tallies: VoteTallies;
 }
 
+export interface PrivateParticipantVote {
+  id: string;
+  name: string;
+  hasVoted: boolean;
+  choice?: VariationId;
+  choiceLabel?: string;
+  votedAt?: string;
+}
+
+export interface NandanBreakdownPayload {
+  slug: string;
+  title: string;
+  dateLabel: string;
+  experiments: Array<{ slug: string; title: string; isActive: boolean }>;
+  variations: VariationItem[];
+  tallies: VoteTallies;
+  participants: PrivateParticipantVote[];
+}
+

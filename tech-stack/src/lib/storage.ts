@@ -16,7 +16,9 @@ import {
 import type {
   ActiveExperimentPayload,
   HistoryExperimentItem,
+  NandanBreakdownPayload,
   ParticipantStatus,
+  PrivateParticipantVote,
   VoteTallies,
 } from "@/lib/types";
 
@@ -621,6 +623,152 @@ export async function getAllExperimentsHistory(): Promise<HistoryExperimentItem[
       isActive: exp.isActive,
       variations: exp.variations,
       tallies: computeTalliesFromVotes(dbVotes),
+    };
+  });
+}
+
+/**
+ * Private admin-only breakdown (reveals who voted for which variation).
+ * Must ONLY be called after server-side ADMIN_VIEW_KEY verification.
+ */
+export async function getNandanPrivateBreakdown(
+  slug?: string
+): Promise<NandanBreakdownPayload | null> {
+  const targetConfig = slug
+    ? getExperimentConfigBySlug(slug)
+    : getActiveExperimentConfig();
+
+  if (!targetConfig) {
+    return null;
+  }
+
+  const labelForChoice = (choice?: VariationId) => {
+    if (!choice) return undefined;
+    const v = targetConfig.variations.find((item) => item.id === choice);
+    if (!v) return choice;
+    return v.headline ? `${v.label} — ${v.headline}` : v.label;
+  };
+
+  const experimentsSummary = EXPERIMENTS.map((e) => ({
+    slug: e.slug,
+    title: e.title,
+    isActive: e.isActive,
+  }));
+
+  if (isSupabaseConfigured()) {
+    const supabase = createSupabaseAdmin();
+
+    const { data: joined } = await supabase
+      .from("experiments")
+      .select(
+        "id, participants(id, name), votes(participant_id, choice, created_at)"
+      )
+      .eq("slug", targetConfig.slug)
+      .maybeSingle();
+
+    let parts = (joined?.participants ?? null) as Array<{
+      id: string;
+      name: string;
+    }> | null;
+    let votes = (joined?.votes ?? null) as Array<{
+      participant_id: string;
+      choice: string;
+      created_at: string;
+    }> | null;
+
+    if (!joined || !parts || parts.length === 0) {
+      const { experimentId } = await getOrSyncExperimentId(targetConfig.slug);
+      const [pRes, vRes] = await Promise.all([
+        supabase
+          .from("participants")
+          .select("id, name")
+          .eq("experiment_id", experimentId)
+          .order("name", { ascending: true }),
+        supabase
+          .from("votes")
+          .select("participant_id, choice, created_at")
+          .eq("experiment_id", experimentId),
+      ]);
+      parts = (pRes.data ?? []) as Array<{ id: string; name: string }>;
+      votes = (vRes.data ?? []) as Array<{
+        participant_id: string;
+        choice: string;
+        created_at: string;
+      }>;
+    }
+
+    const voteByParticipant = new Map<
+      string,
+      { choice: VariationId; created_at: string }
+    >();
+    for (const v of votes ?? []) {
+      voteByParticipant.set(v.participant_id, {
+        choice: v.choice as VariationId,
+        created_at: v.created_at,
+      });
+    }
+
+    const participants: PrivateParticipantVote[] = (parts ?? [])
+      .map((p) => {
+        const vote = voteByParticipant.get(p.id);
+        return {
+          id: p.id,
+          name: p.name,
+          hasVoted: Boolean(vote),
+          choice: vote?.choice,
+          choiceLabel: labelForChoice(vote?.choice),
+          votedAt: vote?.created_at,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return {
+      slug: targetConfig.slug,
+      title: targetConfig.title,
+      dateLabel: targetConfig.dateLabel,
+      experiments: experimentsSummary,
+      variations: targetConfig.variations,
+      tallies: computeTalliesFromVotes(
+        (votes ?? []).map((v) => ({ choice: v.choice as VariationId }))
+      ),
+      participants,
+    };
+  }
+
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    await ensureExperimentParticipantsLocal(db, targetConfig.slug);
+
+    const expVotes = db.votes.filter(
+      (v) => v.experimentSlug === targetConfig.slug
+    );
+    const voteByParticipant = new Map(
+      expVotes.map((v) => [v.participantId, v])
+    );
+
+    const participants: PrivateParticipantVote[] = db.participants
+      .filter((p) => p.experimentSlug === targetConfig.slug)
+      .map((p) => {
+        const vote = voteByParticipant.get(p.id);
+        return {
+          id: p.id,
+          name: p.name,
+          hasVoted: Boolean(vote),
+          choice: vote?.choice,
+          choiceLabel: labelForChoice(vote?.choice),
+          votedAt: vote?.createdAt,
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return {
+      slug: targetConfig.slug,
+      title: targetConfig.title,
+      dateLabel: targetConfig.dateLabel,
+      experiments: experimentsSummary,
+      variations: targetConfig.variations,
+      tallies: computeTalliesFromVotes(expVotes),
+      participants,
     };
   });
 }
