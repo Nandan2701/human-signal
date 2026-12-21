@@ -51,6 +51,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const [history, setHistory] = useState<HistoryExperimentItem[]>([]);
 
   const storageKey = `hbs_participant_${data.slug}`;
+  const votedStorageKey = `hbs_voted_${data.slug}`;
   const globalNameKey = "hbs_last_participant_name";
   const isVideoSurvey = data.mode === "video-survey" && Boolean(data.videoSurvey);
   const inFlightSyncRef = useRef<Promise<ActiveExperimentPayload | null> | null>(
@@ -114,17 +115,48 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     [data.slug, storageKey]
   );
 
-  // Always open the name picker pop-up on every visit and sync fresh participants in background
+  // If this browser already cast a vote, skip the pop-up on refresh and go straight to Results.
+  // Otherwise, open the name picker pop-up on every visit.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("reset") === "1") {
       window.localStorage.removeItem(storageKey);
+      window.localStorage.removeItem(votedStorageKey);
       window.localStorage.removeItem(globalNameKey);
       window.history.replaceState({}, "", window.location.pathname);
+      setGateHydrated(true);
+      void refreshState(undefined, false);
+      return;
     }
+
+    const savedId = window.localStorage.getItem(storageKey);
+    const hasLocalVotedFlag = window.localStorage.getItem(votedStorageKey) === "1";
+
+    if (savedId && !savedId.startsWith("seed:") && hasLocalVotedFlag) {
+      const savedName = window.localStorage.getItem(globalNameKey);
+      const match =
+        initialData.participants.find((p) => p.id === savedId) ??
+        (savedName
+          ? initialData.participants.find(
+              (p) => p.name.toLowerCase() === savedName.toLowerCase()
+            )
+          : undefined);
+      if (match) {
+        setCurrentParticipant(match);
+      }
+      setGateHydrated(true);
+      void refreshState(savedId, true).then((fresh) => {
+        if (!fresh?.hasCurrentUserVoted) {
+          window.localStorage.removeItem(votedStorageKey);
+          setCurrentParticipant(null);
+        }
+      });
+      return;
+    }
+
     setGateHydrated(true);
     void refreshState(undefined, false);
-  }, [refreshState, storageKey]);
+  }, [initialData.participants, refreshState, storageKey, votedStorageKey]);
 
   // Live refresh every 6s only while tab is visible and viewing Results or Participants
   useEffect(() => {
@@ -212,6 +244,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       }
 
       // Reconcile with authoritative server tallies
+      window.localStorage.setItem(votedStorageKey, "1");
       setData((prev) => ({
         ...prev,
         tallies: body.tallies,
@@ -252,6 +285,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     setGateReopened(false);
 
     if (participant.hasVoted) {
+      window.localStorage.setItem(votedStorageKey, "1");
       setPendingVoteVariation(null);
       setPendingVideoVote(null);
       void refreshState(participant.id, true);
@@ -376,6 +410,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         return;
       }
 
+      window.localStorage.setItem(votedStorageKey, "1");
       setData((prev) => ({
         ...prev,
         tallies: body.tallies,
