@@ -78,15 +78,19 @@ export interface PrivateParticipantVote {
   hasVoted: boolean;
   choice?: VariationId;
   choiceLabel?: string;
+  rankingOrder?: string[];
   votedAt?: string;
 }
 
 export interface NandanBreakdownPayload {
   slug: string;
+  mode?: ExperimentMode;
   title: string;
   dateLabel: string;
   experiments: Array<{ slug: string; title: string; isActive: boolean }>;
   variations: VariationItem[];
+  rankingItems?: RankingItem[];
+  rankingStats?: RankingStats;
   tallies: VoteTallies;
   participants: PrivateParticipantVote[];
 }

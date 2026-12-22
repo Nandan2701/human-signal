@@ -1265,6 +1265,7 @@ export async function getNandanPrivateBreakdown(
             hasVoted: Boolean(vote),
             choice: vote?.choice,
             choiceLabel: order ? `#1 ${order[0]} (${order.join(" › ")})` : undefined,
+            rankingOrder: order,
             votedAt: vote?.created_at,
           };
         }
@@ -1281,10 +1282,20 @@ export async function getNandanPrivateBreakdown(
 
     return {
       slug: targetConfig.slug,
+      mode: targetConfig.mode ?? "comparison",
       title: targetConfig.title,
       dateLabel: targetConfig.dateLabel,
       experiments: experimentsSummary,
       variations: targetConfig.variations,
+      rankingItems: targetConfig.rankingItems,
+      rankingStats:
+        targetConfig.mode === "ranking" && targetConfig.rankingItems
+          ? computeRankingStats(
+              targetConfig.rankingItems,
+              (votes ?? []).map((v) => ({ participantId: v.participant_id })),
+              rankingByParticipantId
+            )
+          : undefined,
       tallies: computeTalliesFromVotes(
         (votes ?? []).map((v) => ({ choice: v.choice as VariationId }))
       ),
@@ -1359,6 +1370,7 @@ export async function getNandanPrivateBreakdown(
             hasVoted: Boolean(vote),
             choice: vote?.choice,
             choiceLabel: order ? `#1 ${order[0]} (${order.join(" › ")})` : undefined,
+            rankingOrder: order,
             votedAt: vote?.createdAt,
           };
         }
@@ -1375,10 +1387,20 @@ export async function getNandanPrivateBreakdown(
 
     return {
       slug: targetConfig.slug,
+      mode: targetConfig.mode ?? "comparison",
       title: targetConfig.title,
       dateLabel: targetConfig.dateLabel,
       experiments: experimentsSummary,
       variations: targetConfig.variations,
+      rankingItems: targetConfig.rankingItems,
+      rankingStats:
+        targetConfig.mode === "ranking" && targetConfig.rankingItems
+          ? computeRankingStats(
+              targetConfig.rankingItems,
+              expVotes,
+              rankingByParticipantId
+            )
+          : undefined,
       tallies: computeTalliesFromVotes(expVotes),
       participants,
     };

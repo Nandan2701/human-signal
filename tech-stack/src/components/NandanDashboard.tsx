@@ -256,44 +256,82 @@ export function NandanDashboard({
           </div>
         )}
 
-        {/* Quick Totals */}
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-[#e7e5e0] bg-white p-4">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6e6d68]">
-              Total Voted
-            </span>
-            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#141413]">
-              {data.tallies.total}{" "}
-              <span className="text-sm font-normal text-[#6e6d68]">
-                / {data.participants.length}
+        {/* Quick Totals (or Overall Headline Standings for ranking mode) */}
+        {data.mode === "ranking" && data.rankingStats ? (
+          <div className="mt-6 space-y-2 rounded-3xl border border-[#e7e5e0] bg-white p-4">
+            <div className="flex items-center justify-between pb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6e6d68]">
+                Overall Headline Standings
               </span>
-            </p>
-          </div>
-
-          {data.variations.map((v) => {
-            const count = data.tallies[v.id] ?? 0;
-            const pct =
-              data.tallies.total > 0
-                ? Math.round((count / data.tallies.total) * 100)
-                : 0;
-            return (
+              <span className="font-mono text-xs font-semibold tabular-nums text-[#141413]">
+                {data.tallies.total} / {data.participants.length} voted
+              </span>
+            </div>
+            {data.rankingStats.items.map((item, idx) => (
               <div
-                key={v.id}
-                className="rounded-2xl border border-[#e7e5e0] bg-white p-4"
+                key={item.id}
+                className="flex items-center justify-between gap-3 rounded-2xl border border-[#f0ede6] bg-[#faf9f6] px-3 py-2 text-xs"
               >
-                <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#ff5a1f]">
-                  {v.headline ?? v.label}
-                </span>
-                <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#141413]">
-                  {count}{" "}
-                  <span className="text-sm font-normal text-[#6e6d68]">
-                    ({pct}%)
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-bold ${
+                      idx === 0 && data.tallies.total > 0
+                        ? "bg-[#ff5a1f] text-white"
+                        : "bg-white text-[#141413]"
+                    }`}
+                  >
+                    #{idx + 1}
                   </span>
-                </p>
+                  <span className="truncate font-semibold text-[#141413]">
+                    {item.title}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-[#6e6d68]">
+                  {item.firstPlaceCount} #1 · Avg{" "}
+                  {item.averageRank > 0 ? `#${item.averageRank.toFixed(1)}` : "—"}
+                </span>
               </div>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-[#e7e5e0] bg-white p-4">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6e6d68]">
+                Total Voted
+              </span>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#141413]">
+                {data.tallies.total}{" "}
+                <span className="text-sm font-normal text-[#6e6d68]">
+                  / {data.participants.length}
+                </span>
+              </p>
+            </div>
+
+            {data.variations.map((v) => {
+              const count = data.tallies[v.id] ?? 0;
+              const pct =
+                data.tallies.total > 0
+                  ? Math.round((count / data.tallies.total) * 100)
+                  : 0;
+              return (
+                <div
+                  key={v.id}
+                  className="rounded-2xl border border-[#e7e5e0] bg-white p-4"
+                >
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#ff5a1f]">
+                    {v.headline ?? v.label}
+                  </span>
+                  <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-[#141413]">
+                    {count}{" "}
+                    <span className="text-sm font-normal text-[#6e6d68]">
+                      ({pct}%)
+                    </span>
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {/* Filters */}
         <div className="mt-6 flex flex-wrap gap-2">
@@ -307,10 +345,12 @@ export function NandanDashboard({
               id: "pending",
               label: `Not voted (${data.participants.filter((p) => !p.hasVoted).length})`,
             },
-            ...data.variations.map((v) => ({
-              id: v.id,
-              label: v.headline ?? v.label,
-            })),
+            ...(data.mode === "ranking"
+              ? []
+              : data.variations.map((v) => ({
+                  id: v.id,
+                  label: v.headline ?? v.label,
+                }))),
           ].map((tab) => (
             <button
               key={tab.id}
@@ -341,48 +381,80 @@ export function NandanDashboard({
                   })
                 : null;
 
+              const rankingTitleById = new Map(
+                (data.rankingItems ?? []).map((item) => [item.id, item.title])
+              );
+
               return (
                 <li
                   key={p.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
+                  className="px-5 py-3.5"
                 >
-                  <div>
-                    <span className="block text-[15px] font-semibold text-[#141413]">
-                      {p.name}
-                    </span>
-                    {formattedTime && (
-                      <span className="block text-[11px] text-[#8a8880]">
-                        {formattedTime}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="block text-[15px] font-semibold text-[#141413]">
+                        {p.name}
+                      </span>
+                      {formattedTime && (
+                        <span className="block text-[11px] text-[#8a8880]">
+                          {formattedTime}
+                        </span>
+                      )}
+                    </div>
+
+                    {p.hasVoted && p.choice ? (
+                      <div className="flex items-center gap-2">
+                        {!p.rankingOrder && (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold ${
+                              isV1
+                                ? "bg-[#fff2ec] text-[#ff5a1f]"
+                                : "bg-[#ecfdf3] text-[#16a34a]"
+                            }`}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {p.choiceLabel}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleResetVote(p.id)}
+                          disabled={refreshing}
+                          className="rounded-full border border-[#e7e5e0] bg-[#faf9f6] px-2.5 py-1 text-[11px] font-medium text-[#6e6d68] transition hover:border-red-300 hover:text-red-600 disabled:opacity-40"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f1ec] px-3 py-1 text-xs font-medium text-[#6e6d68]">
+                        <Clock className="h-3.5 w-3.5" />
+                        Not voted
                       </span>
                     )}
                   </div>
 
-                  {p.hasVoted && p.choice ? (
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-semibold ${
-                          isV1
-                            ? "bg-[#fff2ec] text-[#ff5a1f]"
-                            : "bg-[#ecfdf3] text-[#16a34a]"
-                        }`}
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        {p.choiceLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleResetVote(p.id)}
-                        disabled={refreshing}
-                        className="rounded-full border border-[#e7e5e0] bg-[#faf9f6] px-2.5 py-1 text-[11px] font-medium text-[#6e6d68] transition hover:border-red-300 hover:text-red-600 disabled:opacity-40"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f1ec] px-3 py-1 text-xs font-medium text-[#6e6d68]">
-                      <Clock className="h-3.5 w-3.5" />
-                      Not voted
-                    </span>
+                  {p.hasVoted && p.rankingOrder && p.rankingOrder.length > 0 && (
+                    <ol className="mt-2.5 space-y-1 rounded-2xl border border-[#f0ede6] bg-[#faf9f6] p-3">
+                      {p.rankingOrder.map((hid, rankIdx) => (
+                        <li
+                          key={hid}
+                          className="flex items-center gap-2 text-xs text-[#141413]"
+                        >
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md font-mono text-[10px] font-bold ${
+                              rankIdx === 0
+                                ? "bg-[#ff5a1f] text-white"
+                                : "bg-white text-[#6e6d68]"
+                            }`}
+                          >
+                            {rankIdx + 1}
+                          </span>
+                          <span className="truncate font-medium">
+                            {rankingTitleById.get(hid) ?? hid}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
                   )}
                 </li>
               );
