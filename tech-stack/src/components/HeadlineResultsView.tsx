@@ -67,12 +67,20 @@ export function HeadlineResultsView({
                 {isWinner ? <Trophy className="h-4 w-4" /> : `#${idx + 1}`}
               </span>
 
-              <div className="min-w-0 flex-1 overflow-hidden rounded-lg bg-white">
-                <img
-                  src={item.imageSrc}
-                  alt={item.title}
-                  className="h-auto w-full object-contain object-left"
-                />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-3">
+                  <div className="flex shrink-0 items-center gap-1.5 sm:w-28">
+                    <span className="text-[11px] font-bold text-[#1f1f1f] sm:text-[13px]">
+                      Nandan
+                    </span>
+                    <span className="rounded-full bg-[#1a73e8] px-1.5 py-0.2 text-[9px] font-semibold leading-tight text-white sm:text-[10px]">
+                      New
+                    </span>
+                  </div>
+                  <p className="truncate text-[14px] font-bold leading-snug tracking-[-0.01em] text-[#141413] sm:text-[15px]">
+                    {item.title}
+                  </p>
+                </div>
               </div>
 
               <div className="flex shrink-0 flex-col items-end text-right">

@@ -106,12 +106,12 @@ export function HeaderBar({
       </div>
 
       {!compact && (
-        <div className="mt-6 text-center sm:mt-8">
-          <h1 className="mx-auto max-w-xl text-2xl font-semibold leading-tight tracking-[-0.025em] text-[#141413] sm:text-4xl">
+        <div className="mt-3 text-center sm:mt-6">
+          <h1 className="mx-auto max-w-xl text-xl font-semibold leading-tight tracking-[-0.025em] text-[#141413] sm:text-3xl">
             {title}
           </h1>
           {prompt && (
-            <p className="mx-auto mt-2.5 max-w-xl text-[15px] leading-relaxed tracking-[0.005em] text-[#6e6d68] sm:text-base">
+            <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed tracking-[0.005em] text-[#6e6d68] sm:mt-2 sm:text-sm">
               {prompt}
             </p>
           )}
