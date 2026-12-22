@@ -1,5 +1,6 @@
 import type {
   ExperimentMode,
+  RankingItem,
   VariationId,
   VariationItem,
   VideoSurveyConfig,
@@ -23,6 +24,21 @@ export interface VideoSurveyStats {
   ratingDistribution: Record<number, number>;
 }
 
+export interface RankingItemStat {
+  id: string;
+  label: string;
+  title: string;
+  imageSrc: string;
+  firstPlaceCount: number;
+  averageRank: number;
+  score: number;
+}
+
+export interface RankingStats {
+  totalVotes: number;
+  items: RankingItemStat[];
+}
+
 export interface ActiveExperimentPayload {
   slug: string;
   mode?: ExperimentMode;
@@ -30,15 +46,18 @@ export interface ActiveExperimentPayload {
   prompt?: string;
   dateLabel: string;
   videoSurvey?: VideoSurveyConfig;
+  rankingItems?: RankingItem[];
   variations: VariationItem[];
   participants: ParticipantStatus[];
   hasCurrentUserVoted: boolean;
   currentUserChoice?: VariationId;
   currentUserLiked?: boolean;
   currentUserRating?: number;
+  currentUserRanking?: string[];
   /** Strictly undefined until the current participant casts their vote */
   tallies?: VoteTallies;
   videoStats?: VideoSurveyStats;
+  rankingStats?: RankingStats;
 }
 
 export interface HistoryExperimentItem {

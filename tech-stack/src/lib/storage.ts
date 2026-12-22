@@ -6,6 +6,7 @@ import {
   EXPERIMENTS,
   getActiveExperimentConfig,
   getExperimentConfigBySlug,
+  type RankingItem,
   type VariationId,
 } from "@/config/experiments";
 import { INITIAL_PARTICIPANTS } from "@/config/participants";
@@ -19,6 +20,8 @@ import type {
   NandanBreakdownPayload,
   ParticipantStatus,
   PrivateParticipantVote,
+  RankingItemStat,
+  RankingStats,
   VideoSurveyStats,
   VoteTallies,
 } from "@/lib/types";
@@ -143,6 +146,79 @@ function ratingSlugFor(slug: string): string {
   return `${slug}__rating`;
 }
 
+function rankingSlugFor(slug: string): string {
+  return `${slug}__ranks`;
+}
+
+function parseParticipantRankingEntry(
+  entryName?: string
+): { participantId: string; order: string[] } | undefined {
+  if (!entryName) return undefined;
+  const match = entryName.match(/^(.+):ranks:([A-Za-z0-9_,]+)$/);
+  if (!match) return undefined;
+  const order = match[2].split(",").filter(Boolean);
+  return order.length > 0 ? { participantId: match[1], order } : undefined;
+}
+
+function computeRankingStats(
+  rankingItems: RankingItem[],
+  votes: Array<{ participantId: string }>,
+  rankingByParticipantId: Map<string, string[]>
+): RankingStats {
+  const n = rankingItems.length;
+  const acc = new Map<
+    string,
+    { firstPlaceCount: number; rankSum: number; count: number; score: number }
+  >();
+  for (const item of rankingItems) {
+    acc.set(item.id, { firstPlaceCount: 0, rankSum: 0, count: 0, score: 0 });
+  }
+
+  let totalVotes = 0;
+  for (const v of votes) {
+    const order = rankingByParticipantId.get(v.participantId);
+    if (!order || order.length === 0) continue;
+    totalVotes += 1;
+    order.forEach((id, idx) => {
+      const entry = acc.get(id);
+      if (!entry) return;
+      if (idx === 0) entry.firstPlaceCount += 1;
+      entry.rankSum += idx + 1;
+      entry.count += 1;
+      entry.score += Math.max(0, n - idx);
+    });
+  }
+
+  const items: RankingItemStat[] = rankingItems
+    .map((item) => {
+      const entry = acc.get(item.id)!;
+      const averageRank =
+        entry.count > 0
+          ? Math.round((entry.rankSum / entry.count) * 10) / 10
+          : 0;
+      return {
+        id: item.id,
+        label: item.label,
+        title: item.title,
+        imageSrc: item.imageSrc,
+        firstPlaceCount: entry.firstPlaceCount,
+        averageRank,
+        score: entry.score,
+      };
+    })
+    .sort((a, b) => {
+      if (b.firstPlaceCount !== a.firstPlaceCount) {
+        return b.firstPlaceCount - a.firstPlaceCount;
+      }
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      return a.averageRank - b.averageRank;
+    });
+
+  return { totalVotes, items };
+}
+
 function parseParticipantRatingEntry(
   entryName?: string
 ): { participantId: string; rating: number } | undefined {
@@ -214,6 +290,7 @@ export function getStaticExperimentShell(
     prompt: targetConfig.prompt,
     dateLabel: targetConfig.dateLabel,
     videoSurvey: targetConfig.videoSurvey,
+    rankingItems: targetConfig.rankingItems,
     variations: targetConfig.variations,
     participants: INITIAL_PARTICIPANTS.map((name) => ({
       id: `seed:${name}`,
@@ -394,6 +471,36 @@ export async function getExperimentState(
       );
     }
 
+    let rankingStats: RankingStats | undefined;
+    let currentUserRanking: string[] | undefined;
+    if (
+      targetConfig.mode === "ranking" &&
+      targetConfig.rankingItems &&
+      hasCurrentUserVoted
+    ) {
+      const { data: rankJoined } = await supabase
+        .from("experiments")
+        .select("participants(name)")
+        .eq("slug", rankingSlugFor(targetConfig.slug))
+        .maybeSingle();
+
+      const rankingByParticipantId = new Map<string, string[]>();
+      for (const rp of (rankJoined?.participants ?? []) as Array<{ name: string }>) {
+        const parsed = parseParticipantRankingEntry(rp.name);
+        if (parsed) {
+          rankingByParticipantId.set(parsed.participantId, parsed.order);
+        }
+      }
+      currentUserRanking = participantId
+        ? rankingByParticipantId.get(participantId)
+        : undefined;
+      rankingStats = computeRankingStats(
+        targetConfig.rankingItems,
+        (votes ?? []).map((v) => ({ participantId: v.participant_id })),
+        rankingByParticipantId
+      );
+    }
+
     return {
       slug: targetConfig.slug,
       mode: targetConfig.mode ?? "comparison",
@@ -401,6 +508,7 @@ export async function getExperimentState(
       prompt: targetConfig.prompt,
       dateLabel: targetConfig.dateLabel,
       videoSurvey: targetConfig.videoSurvey,
+      rankingItems: targetConfig.rankingItems,
       variations: targetConfig.variations,
       participants,
       hasCurrentUserVoted,
@@ -410,12 +518,14 @@ export async function getExperimentState(
           ? userVoteRow.choice === "V1"
           : undefined,
       currentUserRating,
+      currentUserRanking,
       tallies: hasCurrentUserVoted
         ? computeTalliesFromVotes(
             (votes ?? []).map((v) => ({ choice: v.choice as VariationId }))
           )
         : undefined,
       videoStats,
+      rankingStats,
     };
   }
 
@@ -467,6 +577,32 @@ export async function getExperimentState(
       videoStats = computeVideoSurveyStats(expVotes, ratingByParticipantId);
     }
 
+    let rankingStats: RankingStats | undefined;
+    let currentUserRanking: string[] | undefined;
+    if (
+      targetConfig.mode === "ranking" &&
+      targetConfig.rankingItems &&
+      hasCurrentUserVoted
+    ) {
+      const rankingByParticipantId = new Map<string, string[]>();
+      for (const rp of db.participants.filter(
+        (p) => p.experimentSlug === rankingSlugFor(targetConfig.slug)
+      )) {
+        const parsed = parseParticipantRankingEntry(rp.name);
+        if (parsed) {
+          rankingByParticipantId.set(parsed.participantId, parsed.order);
+        }
+      }
+      currentUserRanking = participantId
+        ? rankingByParticipantId.get(participantId)
+        : undefined;
+      rankingStats = computeRankingStats(
+        targetConfig.rankingItems,
+        expVotes,
+        rankingByParticipantId
+      );
+    }
+
     return {
       slug: targetConfig.slug,
       mode: targetConfig.mode ?? "comparison",
@@ -474,6 +610,7 @@ export async function getExperimentState(
       prompt: targetConfig.prompt,
       dateLabel: targetConfig.dateLabel,
       videoSurvey: targetConfig.videoSurvey,
+      rankingItems: targetConfig.rankingItems,
       variations: targetConfig.variations,
       participants,
       hasCurrentUserVoted,
@@ -483,10 +620,12 @@ export async function getExperimentState(
           ? userVoteRow.choice === "V1"
           : undefined,
       currentUserRating,
+      currentUserRanking,
       tallies: hasCurrentUserVoted
         ? computeTalliesFromVotes(expVotes)
         : undefined,
       videoStats,
+      rankingStats,
     };
   });
 }
@@ -683,6 +822,129 @@ export async function castLockedVote(
       (v) => v.experimentSlug === targetConfig.slug
     );
     return { tallies: computeTalliesFromVotes(expVotes) };
+  });
+}
+
+export async function castNamedRankingVote(
+  slug: string,
+  participantId: string,
+  order: string[]
+): Promise<{ tallies: VoteTallies; rankingStats: RankingStats }> {
+  const targetConfig = getExperimentConfigBySlug(slug);
+  if (
+    !targetConfig ||
+    targetConfig.mode !== "ranking" ||
+    !targetConfig.rankingItems
+  ) {
+    throw new Error("Ranking experiment not found.");
+  }
+
+  const expectedIds = new Set(targetConfig.rankingItems.map((i) => i.id));
+  const uniqueOrder = Array.from(new Set(order));
+  if (
+    uniqueOrder.length !== expectedIds.size ||
+    uniqueOrder.some((id) => !expectedIds.has(id))
+  ) {
+    throw new Error("Ranking must include every headline exactly once.");
+  }
+
+  const { tallies } = await castLockedVote(slug, participantId, "V1");
+  const rSlug = rankingSlugFor(slug);
+  const rankEntryName = `${participantId}:ranks:${uniqueOrder.join(",")}`;
+
+  if (isSupabaseConfigured()) {
+    const supabase = createSupabaseAdmin();
+    const { data: rankExp } = await supabase
+      .from("experiments")
+      .upsert(
+        {
+          slug: rSlug,
+          title: `${targetConfig.title} (Ranks)`,
+          prompt: "",
+          is_active: false,
+        },
+        { onConflict: "slug" }
+      )
+      .select("id")
+      .single();
+
+    if (rankExp) {
+      await supabase
+        .from("participants")
+        .upsert(
+          { experiment_id: rankExp.id, name: rankEntryName },
+          { onConflict: "experiment_id,name" }
+        );
+    }
+
+    const { data: joined } = await supabase
+      .from("experiments")
+      .select("votes(participant_id)")
+      .eq("slug", slug)
+      .maybeSingle();
+
+    const { data: rankParts } = rankExp
+      ? await supabase
+          .from("participants")
+          .select("name")
+          .eq("experiment_id", rankExp.id)
+      : { data: [] };
+
+    const rankingByParticipantId = new Map<string, string[]>();
+    for (const rp of (rankParts ?? []) as Array<{ name: string }>) {
+      const parsed = parseParticipantRankingEntry(rp.name);
+      if (parsed) {
+        rankingByParticipantId.set(parsed.participantId, parsed.order);
+      }
+    }
+
+    const votes = ((joined?.votes ?? []) as Array<{ participant_id: string }>).map(
+      (v) => ({ participantId: v.participant_id })
+    );
+
+    return {
+      tallies,
+      rankingStats: computeRankingStats(
+        targetConfig.rankingItems,
+        votes,
+        rankingByParticipantId
+      ),
+    };
+  }
+
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    const alreadyRanked = db.participants.some(
+      (p) =>
+        p.experimentSlug === rSlug && p.name.startsWith(`${participantId}:ranks:`)
+    );
+    if (!alreadyRanked) {
+      db.participants.push({
+        id: crypto.randomUUID(),
+        experimentSlug: rSlug,
+        name: rankEntryName,
+        createdAt: new Date().toISOString(),
+      });
+      await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+    }
+
+    const rankingByParticipantId = new Map<string, string[]>();
+    for (const rp of db.participants.filter((p) => p.experimentSlug === rSlug)) {
+      const parsed = parseParticipantRankingEntry(rp.name);
+      if (parsed) {
+        rankingByParticipantId.set(parsed.participantId, parsed.order);
+      }
+    }
+
+    const expVotes = db.votes.filter((v) => v.experimentSlug === slug);
+    return {
+      tallies,
+      rankingStats: computeRankingStats(
+        targetConfig.rankingItems!,
+        expVotes,
+        rankingByParticipantId
+      ),
+    };
   });
 }
 
@@ -946,6 +1208,21 @@ export async function getNandanPrivateBreakdown(
       }
     }
 
+    const rankingByParticipantId = new Map<string, string[]>();
+    if (targetConfig.mode === "ranking") {
+      const { data: rankJoined } = await supabase
+        .from("experiments")
+        .select("participants(name)")
+        .eq("slug", rankingSlugFor(targetConfig.slug))
+        .maybeSingle();
+      for (const rp of (rankJoined?.participants ?? []) as Array<{ name: string }>) {
+        const parsed = parseParticipantRankingEntry(rp.name);
+        if (parsed) {
+          rankingByParticipantId.set(parsed.participantId, parsed.order);
+        }
+      }
+    }
+
     const voteByParticipant = new Map<
       string,
       { choice: VariationId; created_at: string }
@@ -977,6 +1254,17 @@ export async function getNandanPrivateBreakdown(
               likeLabel && rating !== undefined
                 ? `${likeLabel} · ${rating}/10`
                 : likeLabel,
+            votedAt: vote?.created_at,
+          };
+        }
+        if (targetConfig.mode === "ranking") {
+          const order = rankingByParticipantId.get(p.id);
+          return {
+            id: p.id,
+            name: p.name,
+            hasVoted: Boolean(vote),
+            choice: vote?.choice,
+            choiceLabel: order ? `#1 ${order[0]} (${order.join(" › ")})` : undefined,
             votedAt: vote?.created_at,
           };
         }
@@ -1027,6 +1315,18 @@ export async function getNandanPrivateBreakdown(
       }
     }
 
+    const rankingByParticipantId = new Map<string, string[]>();
+    if (targetConfig.mode === "ranking") {
+      for (const rp of db.participants.filter(
+        (p) => p.experimentSlug === rankingSlugFor(targetConfig.slug)
+      )) {
+        const parsed = parseParticipantRankingEntry(rp.name);
+        if (parsed) {
+          rankingByParticipantId.set(parsed.participantId, parsed.order);
+        }
+      }
+    }
+
     const participants: PrivateParticipantVote[] = db.participants
       .filter((p) => p.experimentSlug === targetConfig.slug)
       .map((p) => {
@@ -1048,6 +1348,17 @@ export async function getNandanPrivateBreakdown(
               likeLabel && rating !== undefined
                 ? `${likeLabel} · ${rating}/10`
                 : likeLabel,
+            votedAt: vote?.createdAt,
+          };
+        }
+        if (targetConfig.mode === "ranking") {
+          const order = rankingByParticipantId.get(p.id);
+          return {
+            id: p.id,
+            name: p.name,
+            hasVoted: Boolean(vote),
+            choice: vote?.choice,
+            choiceLabel: order ? `#1 ${order[0]} (${order.join(" › ")})` : undefined,
             votedAt: vote?.createdAt,
           };
         }
@@ -1088,6 +1399,7 @@ export async function resetParticipantVotes(
   }
 
   const rSlug = ratingSlugFor(slug);
+  const rankSlug = rankingSlugFor(slug);
 
   if (isSupabaseConfigured()) {
     const { supabase, experimentId } = await getOrSyncExperimentId(slug);
@@ -1116,6 +1428,24 @@ export async function resetParticipantVotes(
       }
     }
 
+    if (targetConfig.mode === "ranking") {
+      const { data: rankExp } = await supabase
+        .from("experiments")
+        .select("id")
+        .eq("slug", rankSlug)
+        .maybeSingle();
+
+      if (rankExp?.id) {
+        for (const pid of participantIds) {
+          await supabase
+            .from("participants")
+            .delete()
+            .eq("experiment_id", rankExp.id)
+            .like("name", `${pid}:ranks:%`);
+        }
+      }
+    }
+
     return getNandanPrivateBreakdown(slug);
   }
 
@@ -1131,6 +1461,15 @@ export async function resetParticipantVotes(
           !(
             p.experimentSlug === rSlug &&
             participantIds.some((pid) => p.name.startsWith(`${pid}:r`))
+          )
+      );
+    }
+    if (targetConfig.mode === "ranking") {
+      db.participants = db.participants.filter(
+        (p) =>
+          !(
+            p.experimentSlug === rankSlug &&
+            participantIds.some((pid) => p.name.startsWith(`${pid}:ranks:`))
           )
       );
     }

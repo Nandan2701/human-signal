@@ -1,6 +1,13 @@
 export type VariationId = "V1" | "V2" | "V3" | "V4";
 export type VariationKind = "text" | "image" | "color" | "card";
-export type ExperimentMode = "comparison" | "video-survey";
+export type ExperimentMode = "comparison" | "video-survey" | "ranking";
+
+export interface RankingItem {
+  id: string;
+  label: string;
+  title: string;
+  imageSrc: string;
+}
 
 export interface VideoSurveyConfig {
   videoSrc: string;
@@ -31,6 +38,7 @@ export interface ExperimentConfig {
   dateLabel: string;
   isActive: boolean;
   videoSurvey?: VideoSurveyConfig;
+  rankingItems?: RankingItem[];
   variations: VariationItem[];
   archivedSeedVotes?: Record<VariationId, number>;
 }
@@ -42,11 +50,71 @@ export interface ExperimentConfig {
  */
 export const EXPERIMENTS: ExperimentConfig[] = [
   {
+    slug: "headline-ranking",
+    mode: "ranking",
+    title: "Rank the headlines from best to worst",
+    prompt: "Move your top pick to #1 and your least favorite to #7.",
+    dateLabel: "Dec 22, 2026",
+    isActive: true,
+    rankingItems: [
+      {
+        id: "H1",
+        label: "Headline 1",
+        title: "idea for your users",
+        imageSrc: "/headlines/h1.png",
+      },
+      {
+        id: "H2",
+        label: "Headline 2",
+        title: "something your users might love",
+        imageSrc: "/headlines/h2.png",
+      },
+      {
+        id: "H3",
+        label: "Headline 3",
+        title: "quick idea for [Brand Name]'s audience",
+        imageSrc: "/headlines/h3.png",
+      },
+      {
+        id: "H4",
+        label: "Headline 4",
+        title: "getting [Brand Name] in front of 13k weekly players",
+        imageSrc: "/headlines/h4.png",
+      },
+      {
+        id: "H5",
+        label: "Headline 5",
+        title: "fun way to reach your audience",
+        imageSrc: "/headlines/h5.png",
+      },
+      {
+        id: "H6",
+        label: "Headline 6",
+        title: "[Brand Name] x dubdub",
+        imageSrc: "/headlines/h6.png",
+      },
+      {
+        id: "H7",
+        label: "Headline 7",
+        title: "thought about [Brand Name] + our weekly arena",
+        imageSrc: "/headlines/h7.png",
+      },
+    ],
+    variations: [
+      {
+        id: "V1",
+        label: "Submitted",
+        kind: "text",
+        headline: "Ranked",
+      },
+    ],
+  },
+  {
     slug: "video-audience-feedback",
     mode: "video-survey",
     title: "Video Audience Feedback",
     dateLabel: "Dec 21, 2026",
-    isActive: true,
+    isActive: false,
     videoSurvey: {
       videoSrc: "/videos/behavioural-test-1.mp4",
       posterSrc: "/videos/behavioural-test-1-poster.jpg",

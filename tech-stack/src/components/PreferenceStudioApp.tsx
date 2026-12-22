@@ -17,6 +17,8 @@ import { ParticipantGate } from "@/components/ParticipantGate";
 import { ComparisonGrid } from "@/components/ComparisonGrid";
 import { VideoSurveyView } from "@/components/VideoSurveyView";
 import { VideoResultsView } from "@/components/VideoResultsView";
+import { HeadlineRankingView } from "@/components/HeadlineRankingView";
+import { HeadlineResultsView } from "@/components/HeadlineResultsView";
 import { ZoomModal } from "@/components/ZoomModal";
 import { ResultsView } from "@/components/ResultsView";
 import { ParticipantsView } from "@/components/ParticipantsView";
@@ -39,6 +41,9 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     liked: boolean;
     rating: number;
   } | null>(null);
+  const [pendingRankingOrder, setPendingRankingOrder] = useState<
+    string[] | null
+  >(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeView, setActiveView] = useState<"compare" | DrawerTab>("compare");
@@ -54,6 +59,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const votedStorageKey = `hbs_voted_${data.slug}`;
   const globalNameKey = "hbs_last_participant_name";
   const isVideoSurvey = data.mode === "video-survey" && Boolean(data.videoSurvey);
+  const isRanking =
+    data.mode === "ranking" && Boolean(data.rankingItems?.length);
   const inFlightSyncRef = useRef<Promise<ActiveExperimentPayload | null> | null>(
     null
   );
@@ -82,8 +89,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
               prev.currentUserLiked ?? fresh.currentUserLiked,
             currentUserRating:
               prev.currentUserRating ?? fresh.currentUserRating,
+            currentUserRanking:
+              prev.currentUserRanking ?? fresh.currentUserRanking,
             tallies: fresh.tallies ?? prev.tallies,
             videoStats: fresh.videoStats ?? prev.videoStats,
+            rankingStats: fresh.rankingStats ?? prev.rankingStats,
           }));
 
           setCurrentParticipant((prev) => {
@@ -300,8 +310,16 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       window.localStorage.setItem(votedStorageKey, "1");
       setPendingVoteVariation(null);
       setPendingVideoVote(null);
+      setPendingRankingOrder(null);
       void refreshState(participant.id, true);
       setActiveView("results");
+      return;
+    }
+
+    if (pendingRankingOrder) {
+      const targetOrder = pendingRankingOrder;
+      setPendingRankingOrder(null);
+      void submitRankingForParticipant(participant, targetOrder);
       return;
     }
 
@@ -449,6 +467,115 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     await submitVideoVoteForParticipant(currentParticipant, liked, rating);
   }
 
+  async function submitRankingForParticipant(
+    participant: ParticipantStatus,
+    order: string[]
+  ) {
+    if (isSubmittingVote || data.hasCurrentUserVoted) return;
+    setIsSubmittingVote(true);
+    setVoteError(null);
+
+    const previousState = data;
+    const items = data.rankingItems ?? [];
+    const optimisticItems = order
+      .map((id, idx) => {
+        const item = items.find((i) => i.id === id);
+        if (!item) return null;
+        return {
+          id: item.id,
+          label: item.label,
+          title: item.title,
+          imageSrc: item.imageSrc,
+          firstPlaceCount: idx === 0 ? 1 : 0,
+          averageRank: idx + 1,
+          score: items.length - idx,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    setData((prev) => ({
+      ...prev,
+      hasCurrentUserVoted: true,
+      currentUserChoice: "V1",
+      currentUserRanking: order,
+      participants: prev.participants.map((p) =>
+        p.name.toLowerCase() === participant.name.toLowerCase()
+          ? { ...p, hasVoted: true }
+          : p
+      ),
+      rankingStats: prev.rankingStats ?? {
+        totalVotes: 1,
+        items: optimisticItems,
+      },
+    }));
+    setPendingRankingOrder(null);
+    setActiveView("results");
+
+    try {
+      let resolvedId = participant.id;
+      if (resolvedId.startsWith("seed:")) {
+        const fresh = await (inFlightSyncRef.current ??
+          refreshState(undefined, false));
+        const realMatch = fresh?.participants.find(
+          (p) => p.name.toLowerCase() === participant.name.toLowerCase()
+        );
+        if (realMatch) {
+          resolvedId = realMatch.id;
+          window.localStorage.setItem(storageKey, realMatch.id);
+          setCurrentParticipant({ ...realMatch, hasVoted: true });
+        }
+      }
+
+      const res = await fetch("/api/ranking-vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({
+          slug: data.slug,
+          participantId: resolvedId,
+          order,
+        }),
+      });
+      const body = await res.json();
+
+      if (!res.ok) {
+        if (res.status === 409) {
+          await refreshState(resolvedId, true);
+          return;
+        }
+        setData(previousState);
+        setActiveView("compare");
+        setVoteError(body.error ?? "Could not record ranking.");
+        return;
+      }
+
+      window.localStorage.setItem(votedStorageKey, "1");
+      setData((prev) => ({
+        ...prev,
+        tallies: body.tallies,
+        rankingStats: body.rankingStats,
+      }));
+    } catch {
+      setData(previousState);
+      setActiveView("compare");
+      setVoteError("Network error while saving your ranking. Please try again.");
+    } finally {
+      setIsSubmittingVote(false);
+    }
+  }
+
+  async function handleSubmitRanking(order: string[]) {
+    if (isSubmittingVote || data.hasCurrentUserVoted) return;
+
+    if (!currentParticipant) {
+      setPendingRankingOrder(order);
+      setGateDismissed(false);
+      return;
+    }
+
+    await submitRankingForParticipant(currentParticipant, order);
+  }
+
   async function handleSelectDrawerTab(tab: DrawerTab) {
     if (tab === "history") {
       try {
@@ -472,7 +599,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     ((!currentParticipant &&
       (!gateDismissed ||
         Boolean(pendingVoteVariation) ||
-        Boolean(pendingVideoVote))) ||
+        Boolean(pendingVideoVote) ||
+        Boolean(pendingRankingOrder))) ||
       (Boolean(currentParticipant) &&
         !gateDismissed &&
         !data.hasCurrentUserVoted &&
@@ -526,7 +654,22 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         />
       )}
 
-      {effectiveView === "compare" && !isVideoSurvey && (
+      {effectiveView === "compare" && isRanking && data.rankingItems && (
+        <HeadlineRankingView
+          items={data.rankingItems}
+          hasVoted={data.hasCurrentUserVoted}
+          lockedOrder={data.currentUserRanking}
+          isSubmitting={isSubmittingVote}
+          onSubmitRanking={handleSubmitRanking}
+          onViewResults={
+            data.hasCurrentUserVoted
+              ? () => setActiveView("results")
+              : undefined
+          }
+        />
+      )}
+
+      {effectiveView === "compare" && !isVideoSurvey && !isRanking && (
         <ComparisonGrid
           variations={data.variations}
           onZoom={(v) => setZoomedVariation(v)}
@@ -558,7 +701,19 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
 
       {effectiveView === "results" &&
         data.hasCurrentUserVoted &&
+        isRanking &&
+        data.rankingStats && (
+          <HeadlineResultsView
+            title={data.title}
+            stats={data.rankingStats}
+            onBackToRank={() => setActiveView("compare")}
+          />
+        )}
+
+      {effectiveView === "results" &&
+        data.hasCurrentUserVoted &&
         !isVideoSurvey &&
+        !isRanking &&
         data.tallies && (
           <ResultsView
             slug={data.slug}
@@ -615,12 +770,15 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
             setGateReopened(false);
             setPendingVoteVariation(null);
             setPendingVideoVote(null);
+            setPendingRankingOrder(null);
           }}
           pendingChoiceLabel={
             pendingVoteVariation?.label ??
             (pendingVideoVote
               ? `${pendingVideoVote.liked ? "Yes" : "No"} · ${pendingVideoVote.rating}/10`
-              : undefined)
+              : pendingRankingOrder
+                ? `Top pick: ${pendingRankingOrder[0]}`
+                : undefined)
           }
         />
       )}
