@@ -67,11 +67,11 @@ export function HeadlineResultsView({
                 {isWinner ? <Trophy className="h-4 w-4" /> : `#${idx + 1}`}
               </span>
 
-              <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-[#f0ede6] bg-white">
+              <div className="min-w-0 flex-1 overflow-hidden rounded-lg bg-white">
                 <img
                   src={item.imageSrc}
                   alt={item.title}
-                  className="h-9 w-full object-cover object-left sm:h-10"
+                  className="h-auto w-full object-contain object-left"
                 />
               </div>
 

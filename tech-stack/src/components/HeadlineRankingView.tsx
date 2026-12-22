@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowDown, ArrowUp, BarChart3, GripVertical, Lock } from "lucide-react";
+import { useRef, useState } from "react";
+import { BarChart3, GripVertical, Lock } from "lucide-react";
 import type { RankingItem } from "@/config/experiments";
 
 interface HeadlineRankingViewProps {
@@ -22,7 +22,15 @@ export function HeadlineRankingView({
   onViewResults,
 }: HeadlineRankingViewProps) {
   const [order, setOrder] = useState<string[]>(() => items.map((i) => i.id));
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const dragStateRef = useRef<{
+    id: string;
+    startY: number;
+    pointerId: number;
+  } | null>(null);
 
   const itemById = new Map(items.map((i) => [i.id, i]));
   const displayIds =
@@ -30,46 +38,125 @@ export function HeadlineRankingView({
       ? lockedOrder
       : order;
 
-  function moveItem(fromIdx: number, toIdx: number) {
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>, id: string) {
     if (hasVoted || isSubmitting) return;
-    if (toIdx < 0 || toIdx >= displayIds.length || fromIdx === toIdx) return;
-    setOrder((prev) => {
-      const next = [...prev];
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
-      return next;
-    });
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      id,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+    };
+    setActiveDragId(id);
+    setDragOffsetY(0);
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const state = dragStateRef.current;
+    if (!state || hasVoted || isSubmitting) return;
+
+    const deltaY = e.clientY - state.startY;
+    setDragOffsetY(deltaY);
+
+    const currentIdx = order.indexOf(state.id);
+    if (currentIdx === -1) return;
+
+    const currentEl = rowRefs.current.get(state.id);
+    if (!currentEl) return;
+
+    // Check swap with previous row (moving up)
+    if (currentIdx > 0) {
+      const prevId = order[currentIdx - 1];
+      const prevEl = rowRefs.current.get(prevId);
+      if (prevEl) {
+        const prevRect = prevEl.getBoundingClientRect();
+        const currRect = currentEl.getBoundingClientRect();
+        const step = currRect.top - prevRect.top;
+        if (deltaY < -(step * 0.5)) {
+          setOrder((prev) => {
+            const next = [...prev];
+            [next[currentIdx - 1], next[currentIdx]] = [
+              next[currentIdx],
+              next[currentIdx - 1],
+            ];
+            return next;
+          });
+          state.startY -= step;
+          setDragOffsetY(e.clientY - state.startY);
+          return;
+        }
+      }
+    }
+
+    // Check swap with next row (moving down)
+    if (currentIdx < order.length - 1) {
+      const nextId = order[currentIdx + 1];
+      const nextEl = rowRefs.current.get(nextId);
+      if (nextEl) {
+        const nextRect = nextEl.getBoundingClientRect();
+        const currRect = currentEl.getBoundingClientRect();
+        const step = nextRect.top - currRect.top;
+        if (deltaY > step * 0.5) {
+          setOrder((prev) => {
+            const next = [...prev];
+            [next[currentIdx], next[currentIdx + 1]] = [
+              next[currentIdx + 1],
+              next[currentIdx],
+            ];
+            return next;
+          });
+          state.startY += step;
+          setDragOffsetY(e.clientY - state.startY);
+        }
+      }
+    }
+  }
+
+  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const state = dragStateRef.current;
+    if (!state) return;
+    if (e.currentTarget.hasPointerCapture(state.pointerId)) {
+      e.currentTarget.releasePointerCapture(state.pointerId);
+    }
+    dragStateRef.current = null;
+    setActiveDragId(null);
+    setDragOffsetY(0);
   }
 
   return (
-    <section className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-3 pb-4 sm:px-6">
-      <div className="space-y-1.5">
+    <section className="mx-auto flex w-full max-w-2xl flex-col gap-2.5 px-3 pb-4 sm:px-6">
+      <div className="relative space-y-2 select-none">
         {displayIds.map((id, idx) => {
           const item = itemById.get(id);
           if (!item) return null;
           const isTop = idx === 0;
-          const isDragging = dragIdx === idx;
+          const isDragging = activeDragId === item.id;
 
           return (
             <div
               key={item.id}
-              draggable={!hasVoted && !isSubmitting}
-              onDragStart={() => setDragIdx(idx)}
-              onDragOver={(e) => {
-                e.preventDefault();
-                if (dragIdx !== null && dragIdx !== idx) {
-                  moveItem(dragIdx, idx);
-                  setDragIdx(idx);
-                }
+              ref={(el) => {
+                if (el) rowRefs.current.set(item.id, el);
+                else rowRefs.current.delete(item.id);
               }}
-              onDragEnd={() => setDragIdx(null)}
-              className={`flex items-center gap-2 rounded-2xl border bg-white px-2.5 py-1.5 shadow-2xs transition sm:gap-3 sm:px-3 sm:py-2 ${
+              onPointerDown={(e) => handlePointerDown(e, item.id)}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              style={{
+                transform: isDragging
+                  ? `translate3d(0, ${dragOffsetY}px, 0) scale(1.02)`
+                  : "translate3d(0, 0, 0) scale(1)",
+                opacity: 1,
+                touchAction: hasVoted ? "auto" : "none",
+              }}
+              className={`relative flex items-center gap-2 rounded-2xl border bg-white px-2.5 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5 ${
                 isDragging
-                  ? "border-[#ff5a1f] bg-[#fff2ec] opacity-85"
+                  ? "z-30 cursor-grabbing border-[#ff5a1f] shadow-[0_14px_30px_-8px_rgba(20,20,19,0.22)]"
                   : isTop
-                    ? "border-[#ffd8c8]"
-                    : "border-[#e7e5e0]"
-              } ${!hasVoted ? "cursor-grab active:cursor-grabbing" : ""}`}
+                    ? "z-0 border-[#ffd8c8] shadow-2xs transition-transform duration-200 ease-out"
+                    : "z-0 border-[#e7e5e0] shadow-2xs transition-transform duration-200 ease-out"
+              } ${!hasVoted && !isDragging ? "cursor-grab" : ""}`}
             >
               {/* Rank badge */}
               <span
@@ -82,44 +169,20 @@ export function HeadlineRankingView({
                 {idx + 1}
               </span>
 
-              {/* Drag grip */}
+              {/* 6-dots grip (visible on both mobile and desktop) */}
               {!hasVoted && (
-                <GripVertical className="hidden h-4 w-4 shrink-0 text-[#b5b2aa] sm:block" />
+                <GripVertical className="h-4 w-4 shrink-0 text-[#9c9a93]" />
               )}
 
-              {/* Screenshot */}
-              <div className="min-w-0 flex-1 overflow-hidden rounded-lg border border-[#f0ede6] bg-white">
+              {/* Cropped, aligned headline screenshot */}
+              <div className="min-w-0 flex-1 overflow-hidden rounded-lg bg-white">
                 <img
                   src={item.imageSrc}
                   alt={item.title}
                   draggable={false}
-                  className="h-8 w-full object-cover object-left sm:h-10"
+                  className="h-auto w-full select-none object-contain object-left"
                 />
               </div>
-
-              {/* Up / Down controls */}
-              {!hasVoted && (
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={idx === 0 || isSubmitting}
-                    onClick={() => moveItem(idx, idx - 1)}
-                    aria-label={`Move ${item.label} up`}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#e7e5e0] bg-[#faf9f6] text-[#141413] transition hover:border-[#ff5a1f] hover:text-[#ff5a1f] disabled:opacity-30"
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={idx === displayIds.length - 1 || isSubmitting}
-                    onClick={() => moveItem(idx, idx + 1)}
-                    aria-label={`Move ${item.label} down`}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#e7e5e0] bg-[#faf9f6] text-[#141413] transition hover:border-[#ff5a1f] hover:text-[#ff5a1f] disabled:opacity-30"
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
             </div>
           );
         })}
@@ -156,4 +219,3 @@ export function HeadlineRankingView({
     </section>
   );
 }
-
