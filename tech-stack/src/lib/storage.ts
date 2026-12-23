@@ -150,6 +150,22 @@ function rankingSlugFor(slug: string): string {
   return `${slug}__ranks`;
 }
 
+function customSlugFor(slug: string): string {
+  return `${slug}__custom`;
+}
+
+function parseCustomSuggestionEntry(
+  entryName?: string
+): { participantId: string; text: string } | undefined {
+  if (!entryName) return undefined;
+  const idx = entryName.indexOf(":custom:");
+  if (idx <= 0) return undefined;
+  const participantId = entryName.slice(0, idx);
+  const text = entryName.slice(idx + ":custom:".length).trim();
+  if (!participantId || !text) return undefined;
+  return { participantId, text };
+}
+
 function parseParticipantRankingEntry(
   entryName?: string
 ): { participantId: string; order: string[] } | undefined {
@@ -431,6 +447,22 @@ export async function getExperimentState(
     }
 
     const votedSet = new Set((votes ?? []).map((v) => v.participant_id));
+    const customByParticipantId = new Map<string, string>();
+    if (targetConfig.mode === "image-caption") {
+      const { data: customJoined } = await supabase
+        .from("experiments")
+        .select("participants(name)")
+        .eq("slug", customSlugFor(targetConfig.slug))
+        .maybeSingle();
+      for (const cp of (customJoined?.participants ?? []) as Array<{ name: string }>) {
+        const parsed = parseCustomSuggestionEntry(cp.name);
+        if (parsed) {
+          customByParticipantId.set(parsed.participantId, parsed.text);
+          votedSet.add(parsed.participantId);
+        }
+      }
+    }
+
     const participants: ParticipantStatus[] = (parts ?? [])
       .map((p) => ({
         id: p.id,
@@ -442,7 +474,11 @@ export async function getExperimentState(
     const userVoteRow = participantId
       ? (votes ?? []).find((v) => v.participant_id === participantId)
       : undefined;
-    const hasCurrentUserVoted = Boolean(userVoteRow);
+    const currentUserCustomSuggestion = participantId
+      ? customByParticipantId.get(participantId)
+      : undefined;
+    const hasCurrentUserVoted =
+      Boolean(userVoteRow) || Boolean(currentUserCustomSuggestion);
 
     let videoStats: VideoSurveyStats | undefined;
     let currentUserRating: number | undefined;
@@ -521,6 +557,11 @@ export async function getExperimentState(
           : undefined,
       currentUserRating,
       currentUserRanking,
+      currentUserCustomSuggestion,
+      customSuggestions:
+        targetConfig.mode === "image-caption" && hasCurrentUserVoted
+          ? Array.from(customByParticipantId.values())
+          : undefined,
       tallies: hasCurrentUserVoted
         ? computeTalliesFromVotes(
             (votes ?? []).map((v) => ({ choice: v.choice as VariationId }))
@@ -546,6 +587,18 @@ export async function getExperimentState(
     );
 
     const votedSet = new Set(expVotes.map((v) => v.participantId));
+    const customByParticipantId = new Map<string, string>();
+    if (targetConfig.mode === "image-caption") {
+      for (const cp of db.participants.filter(
+        (p) => p.experimentSlug === customSlugFor(targetConfig.slug)
+      )) {
+        const parsed = parseCustomSuggestionEntry(cp.name);
+        if (parsed) {
+          customByParticipantId.set(parsed.participantId, parsed.text);
+          votedSet.add(parsed.participantId);
+        }
+      }
+    }
 
     const participants: ParticipantStatus[] = db.participants
       .filter((p) => p.experimentSlug === targetConfig.slug)
@@ -559,7 +612,11 @@ export async function getExperimentState(
     const userVoteRow = participantId
       ? expVotes.find((v) => v.participantId === participantId)
       : undefined;
-    const hasCurrentUserVoted = Boolean(userVoteRow);
+    const currentUserCustomSuggestion = participantId
+      ? customByParticipantId.get(participantId)
+      : undefined;
+    const hasCurrentUserVoted =
+      Boolean(userVoteRow) || Boolean(currentUserCustomSuggestion);
 
     let videoStats: VideoSurveyStats | undefined;
     let currentUserRating: number | undefined;
@@ -624,6 +681,11 @@ export async function getExperimentState(
           : undefined,
       currentUserRating,
       currentUserRanking,
+      currentUserCustomSuggestion,
+      customSuggestions:
+        targetConfig.mode === "image-caption" && hasCurrentUserVoted
+          ? Array.from(customByParticipantId.values())
+          : undefined,
       tallies: hasCurrentUserVoted
         ? computeTalliesFromVotes(expVotes)
         : undefined,
@@ -825,6 +887,152 @@ export async function castLockedVote(
       (v) => v.experimentSlug === targetConfig.slug
     );
     return { tallies: computeTalliesFromVotes(expVotes) };
+  });
+}
+
+export async function castCustomCaptionVote(
+  slug: string,
+  participantId: string,
+  suggestion: string
+): Promise<{ tallies: VoteTallies; customSuggestions: string[] }> {
+  const targetConfig = getExperimentConfigBySlug(slug);
+  if (!targetConfig || targetConfig.mode !== "image-caption") {
+    throw new Error("Image caption experiment not found.");
+  }
+  const cleanText = suggestion.trim().replace(/\s+/g, " ").slice(0, 280);
+  if (cleanText.length < 2) {
+    throw new Error("Please enter a valid suggestion.");
+  }
+
+  const cSlug = customSlugFor(slug);
+  const customEntryName = `${participantId}:custom:${cleanText}`;
+
+  if (isSupabaseConfigured()) {
+    const { supabase, experimentId } = await getOrSyncExperimentId(slug);
+
+    // Ensure participant exists in primary experiment and hasn't already voted in primary or custom
+    const [{ data: partRow }, { data: primaryVote }, { data: customExp }] =
+      await Promise.all([
+        supabase
+          .from("participants")
+          .select("id")
+          .eq("id", participantId)
+          .eq("experiment_id", experimentId)
+          .maybeSingle(),
+        supabase
+          .from("votes")
+          .select("id")
+          .eq("experiment_id", experimentId)
+          .eq("participant_id", participantId)
+          .maybeSingle(),
+        supabase
+          .from("experiments")
+          .upsert(
+            {
+              slug: cSlug,
+              title: `${targetConfig.title} (Custom)`,
+              prompt: "",
+              is_active: false,
+            },
+            { onConflict: "slug" }
+          )
+          .select("id")
+          .single(),
+      ]);
+
+    if (!partRow) {
+      throw new Error("Participant not registered for this experiment.");
+    }
+    if (primaryVote) {
+      throw new Error("VOTE_ALREADY_LOCKED");
+    }
+
+    if (customExp?.id) {
+      const { data: existingCustom } = await supabase
+        .from("participants")
+        .select("id")
+        .eq("experiment_id", customExp.id)
+        .like("name", `${participantId}:custom:%`)
+        .limit(1);
+
+      if (existingCustom && existingCustom.length > 0) {
+        throw new Error("VOTE_ALREADY_LOCKED");
+      }
+
+      await supabase
+        .from("participants")
+        .insert({ experiment_id: customExp.id, name: customEntryName });
+    }
+
+    const [{ data: vRows }, { data: cRows }] = await Promise.all([
+      supabase
+        .from("votes")
+        .select("choice")
+        .eq("experiment_id", experimentId),
+      customExp?.id
+        ? supabase
+            .from("participants")
+            .select("name")
+            .eq("experiment_id", customExp.id)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const customSuggestions: string[] = [];
+    for (const cp of (cRows ?? []) as Array<{ name: string }>) {
+      const parsed = parseCustomSuggestionEntry(cp.name);
+      if (parsed) customSuggestions.push(parsed.text);
+    }
+
+    return {
+      tallies: computeTalliesFromVotes(
+        (vRows ?? []).map((v) => ({ choice: v.choice as VariationId }))
+      ),
+      customSuggestions,
+    };
+  }
+
+  return withFileLock(async () => {
+    const db = await readLocalDb();
+    await ensureExperimentParticipantsLocal(db, slug);
+
+    const participantExists = db.participants.some(
+      (p) => p.experimentSlug === slug && p.id === participantId
+    );
+    if (!participantExists) {
+      throw new Error("Invalid participant for this experiment.");
+    }
+
+    const alreadyVotedPrimary = db.votes.some(
+      (v) => v.experimentSlug === slug && v.participantId === participantId
+    );
+    const alreadyVotedCustom = db.participants.some(
+      (p) =>
+        p.experimentSlug === cSlug &&
+        p.name.startsWith(`${participantId}:custom:`)
+    );
+    if (alreadyVotedPrimary || alreadyVotedCustom) {
+      throw new Error("VOTE_ALREADY_LOCKED");
+    }
+
+    db.participants.push({
+      id: crypto.randomUUID(),
+      experimentSlug: cSlug,
+      name: customEntryName,
+      createdAt: new Date().toISOString(),
+    });
+    await fs.writeFile(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+
+    const expVotes = db.votes.filter((v) => v.experimentSlug === slug);
+    const customSuggestions: string[] = [];
+    for (const cp of db.participants.filter((p) => p.experimentSlug === cSlug)) {
+      const parsed = parseCustomSuggestionEntry(cp.name);
+      if (parsed) customSuggestions.push(parsed.text);
+    }
+
+    return {
+      tallies: computeTalliesFromVotes(expVotes),
+      customSuggestions,
+    };
   });
 }
 
@@ -1226,6 +1434,21 @@ export async function getNandanPrivateBreakdown(
       }
     }
 
+    const customByParticipantId = new Map<string, string>();
+    if (targetConfig.mode === "image-caption") {
+      const { data: customJoined } = await supabase
+        .from("experiments")
+        .select("participants(name)")
+        .eq("slug", customSlugFor(targetConfig.slug))
+        .maybeSingle();
+      for (const cp of (customJoined?.participants ?? []) as Array<{ name: string }>) {
+        const parsed = parseCustomSuggestionEntry(cp.name);
+        if (parsed) {
+          customByParticipantId.set(parsed.participantId, parsed.text);
+        }
+      }
+    }
+
     const voteByParticipant = new Map<
       string,
       { choice: VariationId; created_at: string }
@@ -1271,6 +1494,19 @@ export async function getNandanPrivateBreakdown(
             rankingOrder: order,
             votedAt: vote?.created_at,
           };
+        }
+        if (targetConfig.mode === "image-caption") {
+          const customText = customByParticipantId.get(p.id);
+          if (customText) {
+            return {
+              id: p.id,
+              name: p.name,
+              hasVoted: true,
+              choice: "V1" as VariationId,
+              choiceLabel: `Custom: "${customText}"`,
+              votedAt: vote?.created_at,
+            };
+          }
         }
         return {
           id: p.id,
@@ -1341,6 +1577,18 @@ export async function getNandanPrivateBreakdown(
       }
     }
 
+    const customByParticipantId = new Map<string, string>();
+    if (targetConfig.mode === "image-caption") {
+      for (const cp of db.participants.filter(
+        (p) => p.experimentSlug === customSlugFor(targetConfig.slug)
+      )) {
+        const parsed = parseCustomSuggestionEntry(cp.name);
+        if (parsed) {
+          customByParticipantId.set(parsed.participantId, parsed.text);
+        }
+      }
+    }
+
     const participants: PrivateParticipantVote[] = db.participants
       .filter((p) => p.experimentSlug === targetConfig.slug)
       .map((p) => {
@@ -1376,6 +1624,19 @@ export async function getNandanPrivateBreakdown(
             rankingOrder: order,
             votedAt: vote?.createdAt,
           };
+        }
+        if (targetConfig.mode === "image-caption") {
+          const customText = customByParticipantId.get(p.id);
+          if (customText) {
+            return {
+              id: p.id,
+              name: p.name,
+              hasVoted: true,
+              choice: "V1" as VariationId,
+              choiceLabel: `Custom: "${customText}"`,
+              votedAt: vote?.createdAt,
+            };
+          }
         }
         return {
           id: p.id,
@@ -1425,6 +1686,7 @@ export async function resetParticipantVotes(
 
   const rSlug = ratingSlugFor(slug);
   const rankSlug = rankingSlugFor(slug);
+  const cSlug = customSlugFor(slug);
 
   if (isSupabaseConfigured()) {
     const { supabase, experimentId } = await getOrSyncExperimentId(slug);
@@ -1471,6 +1733,24 @@ export async function resetParticipantVotes(
       }
     }
 
+    if (targetConfig.mode === "image-caption") {
+      const { data: customExp } = await supabase
+        .from("experiments")
+        .select("id")
+        .eq("slug", cSlug)
+        .maybeSingle();
+
+      if (customExp?.id) {
+        for (const pid of participantIds) {
+          await supabase
+            .from("participants")
+            .delete()
+            .eq("experiment_id", customExp.id)
+            .like("name", `${pid}:custom:%`);
+        }
+      }
+    }
+
     return getNandanPrivateBreakdown(slug);
   }
 
@@ -1495,6 +1775,15 @@ export async function resetParticipantVotes(
           !(
             p.experimentSlug === rankSlug &&
             participantIds.some((pid) => p.name.startsWith(`${pid}:ranks:`))
+          )
+      );
+    }
+    if (targetConfig.mode === "image-caption") {
+      db.participants = db.participants.filter(
+        (p) =>
+          !(
+            p.experimentSlug === cSlug &&
+            participantIds.some((pid) => p.name.startsWith(`${pid}:custom:`))
           )
       );
     }

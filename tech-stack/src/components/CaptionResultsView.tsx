@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Trophy, Users } from "lucide-react";
+import { ArrowLeft, MessageSquarePlus, Trophy, Users } from "lucide-react";
 import type { VariationId, VariationItem } from "@/config/experiments";
 import type { VoteTallies } from "@/lib/types";
 
@@ -9,6 +9,8 @@ interface CaptionResultsViewProps {
   variations: VariationItem[];
   tallies: VoteTallies;
   userChoice?: VariationId;
+  userCustomSuggestion?: string;
+  customSuggestions?: string[];
   onBackToImage?: () => void;
 }
 
@@ -17,12 +19,15 @@ export function CaptionResultsView({
   variations,
   tallies,
   userChoice,
+  userCustomSuggestion,
+  customSuggestions = [],
   onBackToImage,
 }: CaptionResultsViewProps) {
   const sorted = [...variations].sort(
     (a, b) => (tallies[b.id] ?? 0) - (tallies[a.id] ?? 0)
   );
   const topCount = tallies[sorted[0]?.id] ?? 0;
+  const combinedTotal = tallies.total + customSuggestions.length;
 
   return (
     <section className="mx-auto w-full max-w-2xl space-y-3 px-4 pb-12 sm:px-6">
@@ -51,7 +56,7 @@ export function CaptionResultsView({
         <div className="inline-flex items-center gap-1.5 rounded-2xl border border-[#e7e5e0] bg-[#faf9f6] px-3.5 py-2 font-mono text-xs font-semibold tabular-nums text-[#141413]">
           <Users className="h-3.5 w-3.5 text-[#6e6d68]" />
           <span>
-            {tallies.total} {tallies.total === 1 ? "vote" : "votes"}
+            {combinedTotal} {combinedTotal === 1 ? "vote" : "votes"}
           </span>
         </div>
       </div>
@@ -63,7 +68,7 @@ export function CaptionResultsView({
           const pct =
             tallies.total > 0 ? Math.round((count / tallies.total) * 100) : 0;
           const isLeader = count > 0 && count === topCount;
-          const isUsersPick = userChoice === v.id;
+          const isUsersPick = !userCustomSuggestion && userChoice === v.id;
 
           return (
             <div
@@ -117,7 +122,37 @@ export function CaptionResultsView({
           );
         })}
       </div>
+
+      {/* Custom Suggestions */}
+      {customSuggestions.length > 0 && (
+        <div className="rounded-3xl border border-[#e7e5e0] bg-white p-4 shadow-2xs sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.1em] text-[#6e6d68]">
+              <MessageSquarePlus className="h-3.5 w-3.5 text-[#ff5a1f]" />
+              Custom Suggestions ({customSuggestions.length})
+            </span>
+          </div>
+          <ul className="mt-3 space-y-2">
+            {customSuggestions.map((text, idx) => (
+              <li
+                key={`${idx}-${text}`}
+                className={`rounded-2xl border px-3.5 py-2.5 text-sm font-medium text-[#141413] ${
+                  userCustomSuggestion === text
+                    ? "border-[#ffd8c8] bg-[#fff2ec]"
+                    : "border-[#f0ede6] bg-[#faf9f6]"
+                }`}
+              >
+                {text}
+                {userCustomSuggestion === text && (
+                  <span className="ml-2 inline-block rounded-full bg-[#ff5a1f] px-2 py-0.5 text-[10px] font-semibold uppercase text-white">
+                    Yours
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }
-

@@ -46,6 +46,9 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const [pendingRankingOrder, setPendingRankingOrder] = useState<
     string[] | null
   >(null);
+  const [pendingCustomSuggestion, setPendingCustomSuggestion] = useState<
+    string | null
+  >(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [activeView, setActiveView] = useState<"compare" | DrawerTab>("compare");
@@ -95,6 +98,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
               prev.currentUserRating ?? fresh.currentUserRating,
             currentUserRanking:
               prev.currentUserRanking ?? fresh.currentUserRanking,
+            currentUserCustomSuggestion:
+              prev.currentUserCustomSuggestion ??
+              fresh.currentUserCustomSuggestion,
+            customSuggestions:
+              fresh.customSuggestions ?? prev.customSuggestions,
             tallies: fresh.tallies ?? prev.tallies,
             videoStats: fresh.videoStats ?? prev.videoStats,
             rankingStats: fresh.rankingStats ?? prev.rankingStats,
@@ -315,8 +323,16 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       setPendingVoteVariation(null);
       setPendingVideoVote(null);
       setPendingRankingOrder(null);
+      setPendingCustomSuggestion(null);
       void refreshState(participant.id, true);
       setActiveView("results");
+      return;
+    }
+
+    if (pendingCustomSuggestion) {
+      const targetText = pendingCustomSuggestion;
+      setPendingCustomSuggestion(null);
+      void submitCustomSuggestionForParticipant(participant, targetText);
       return;
     }
 
@@ -580,6 +596,96 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
     await submitRankingForParticipant(currentParticipant, order);
   }
 
+  async function submitCustomSuggestionForParticipant(
+    participant: ParticipantStatus,
+    suggestion: string
+  ) {
+    if (isSubmittingVote || data.hasCurrentUserVoted) return;
+    setIsSubmittingVote(true);
+    setVoteError(null);
+
+    const previousState = data;
+    const prevCustom = data.customSuggestions ?? [];
+
+    setData((prev) => ({
+      ...prev,
+      hasCurrentUserVoted: true,
+      currentUserCustomSuggestion: suggestion,
+      customSuggestions: [...prevCustom, suggestion],
+      participants: prev.participants.map((p) =>
+        p.name.toLowerCase() === participant.name.toLowerCase()
+          ? { ...p, hasVoted: true }
+          : p
+      ),
+    }));
+    setPendingCustomSuggestion(null);
+    setActiveView("results");
+
+    try {
+      let resolvedId = participant.id;
+      if (resolvedId.startsWith("seed:")) {
+        const fresh = await (inFlightSyncRef.current ??
+          refreshState(undefined, false));
+        const realMatch = fresh?.participants.find(
+          (p) => p.name.toLowerCase() === participant.name.toLowerCase()
+        );
+        if (realMatch) {
+          resolvedId = realMatch.id;
+          window.localStorage.setItem(storageKey, realMatch.id);
+          setCurrentParticipant({ ...realMatch, hasVoted: true });
+        }
+      }
+
+      const res = await fetch("/api/custom-caption-vote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        keepalive: true,
+        body: JSON.stringify({
+          slug: data.slug,
+          participantId: resolvedId,
+          suggestion,
+        }),
+      });
+      const body = await res.json();
+
+      if (!res.ok) {
+        if (res.status === 409) {
+          await refreshState(resolvedId, true);
+          return;
+        }
+        setData(previousState);
+        setActiveView("compare");
+        setVoteError(body.error ?? "Could not save suggestion.");
+        return;
+      }
+
+      window.localStorage.setItem(votedStorageKey, "1");
+      setData((prev) => ({
+        ...prev,
+        tallies: body.tallies,
+        customSuggestions: body.customSuggestions,
+      }));
+    } catch {
+      setData(previousState);
+      setActiveView("compare");
+      setVoteError("Network error while saving your suggestion. Please try again.");
+    } finally {
+      setIsSubmittingVote(false);
+    }
+  }
+
+  async function handleSubmitCustomSuggestion(suggestion: string) {
+    if (isSubmittingVote || data.hasCurrentUserVoted) return;
+
+    if (!currentParticipant) {
+      setPendingCustomSuggestion(suggestion);
+      setGateDismissed(false);
+      return;
+    }
+
+    await submitCustomSuggestionForParticipant(currentParticipant, suggestion);
+  }
+
   async function handleSelectDrawerTab(tab: DrawerTab) {
     if (tab === "history") {
       try {
@@ -604,7 +710,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
       (!gateDismissed ||
         Boolean(pendingVoteVariation) ||
         Boolean(pendingVideoVote) ||
-        Boolean(pendingRankingOrder))) ||
+        Boolean(pendingRankingOrder) ||
+        Boolean(pendingCustomSuggestion))) ||
       (Boolean(currentParticipant) &&
         !gateDismissed &&
         !data.hasCurrentUserVoted &&
@@ -678,9 +785,11 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
           imageSrc={data.imageSrc}
           variations={data.variations}
           onVote={handleVote}
+          onSubmitCustom={handleSubmitCustomSuggestion}
           isSubmitting={isSubmittingVote}
           hasVoted={data.hasCurrentUserVoted}
           userChoice={data.currentUserChoice}
+          userCustomSuggestion={data.currentUserCustomSuggestion}
           onViewResults={
             data.hasCurrentUserVoted
               ? () => setActiveView("results")
@@ -739,6 +848,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
             variations={data.variations}
             tallies={data.tallies}
             userChoice={data.currentUserChoice}
+            userCustomSuggestion={data.currentUserCustomSuggestion}
+            customSuggestions={data.customSuggestions}
             onBackToImage={() => setActiveView("compare")}
           />
         )}
@@ -805,6 +916,7 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
             setPendingVoteVariation(null);
             setPendingVideoVote(null);
             setPendingRankingOrder(null);
+            setPendingCustomSuggestion(null);
           }}
           pendingChoiceLabel={
             pendingVoteVariation?.label ??
@@ -812,7 +924,9 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
               ? `${pendingVideoVote.liked ? "Yes" : "No"} · ${pendingVideoVote.rating}/10`
               : pendingRankingOrder
                 ? `Top pick: ${pendingRankingOrder[0]}`
-                : undefined)
+                : pendingCustomSuggestion
+                  ? "Custom suggestion"
+                  : undefined)
           }
         />
       )}

@@ -55,6 +55,8 @@ export interface ActiveExperimentPayload {
   currentUserLiked?: boolean;
   currentUserRating?: number;
   currentUserRanking?: string[];
+  currentUserCustomSuggestion?: string;
+  customSuggestions?: string[];
   /** Strictly undefined until the current participant casts their vote */
   tallies?: VoteTallies;
   videoStats?: VideoSurveyStats;
@@ -92,6 +94,7 @@ export interface NandanBreakdownPayload {
   variations: VariationItem[];
   rankingItems?: RankingItem[];
   rankingStats?: RankingStats;
+  customSuggestions?: Array<{ name: string; text: string }>;
   tallies: VoteTallies;
   participants: PrivateParticipantVote[];
 }
