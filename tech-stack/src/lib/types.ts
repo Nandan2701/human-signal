@@ -45,6 +45,7 @@ export interface ActiveExperimentPayload {
   title: string;
   prompt?: string;
   dateLabel: string;
+  imageSrc?: string;
   videoSurvey?: VideoSurveyConfig;
   rankingItems?: RankingItem[];
   variations: VariationItem[];

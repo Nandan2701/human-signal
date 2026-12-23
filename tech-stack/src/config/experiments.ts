@@ -1,6 +1,6 @@
 export type VariationId = "V1" | "V2" | "V3" | "V4";
 export type VariationKind = "text" | "image" | "color" | "card";
-export type ExperimentMode = "comparison" | "video-survey" | "ranking";
+export type ExperimentMode = "comparison" | "video-survey" | "ranking" | "image-caption";
 
 export interface RankingItem {
   id: string;
@@ -37,6 +37,7 @@ export interface ExperimentConfig {
   prompt?: string;
   dateLabel: string;
   isActive: boolean;
+  imageSrc?: string;
   videoSurvey?: VideoSurveyConfig;
   rankingItems?: RankingItem[];
   variations: VariationItem[];
@@ -50,12 +51,47 @@ export interface ExperimentConfig {
  */
 export const EXPERIMENTS: ExperimentConfig[] = [
   {
+    slug: "cold-dm-tweet-caption",
+    mode: "image-caption",
+    title: "Which tweet goes best with this image?",
+    prompt: "Tap the one-liner most likely to go viral on X.",
+    dateLabel: "Dec 24, 2026",
+    isActive: true,
+    imageSrc: "/tweets/cold-dm-tips.png",
+    variations: [
+      {
+        id: "V1",
+        label: "Option 1",
+        kind: "text",
+        headline: "Years of Cold DMs experience in one image",
+      },
+      {
+        id: "V2",
+        label: "Option 2",
+        kind: "text",
+        headline: "this is how years of cold dm experience looks like",
+      },
+      {
+        id: "V3",
+        label: "Option 3",
+        kind: "text",
+        headline: "people who do cold dms\n\nthank me later.",
+      },
+      {
+        id: "V4",
+        label: "Option 4",
+        kind: "text",
+        headline: "sharing some secrets.",
+      },
+    ],
+  },
+  {
     slug: "headline-ranking",
     mode: "ranking",
     title: "Rank the headlines from best to worst",
     prompt: "Move your top pick to #1 and your least favorite to #7.",
     dateLabel: "Dec 22, 2026",
-    isActive: true,
+    isActive: false,
     rankingItems: [
       {
         id: "H1",

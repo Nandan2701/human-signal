@@ -19,6 +19,8 @@ import { VideoSurveyView } from "@/components/VideoSurveyView";
 import { VideoResultsView } from "@/components/VideoResultsView";
 import { HeadlineRankingView } from "@/components/HeadlineRankingView";
 import { HeadlineResultsView } from "@/components/HeadlineResultsView";
+import { CaptionVoteView } from "@/components/CaptionVoteView";
+import { CaptionResultsView } from "@/components/CaptionResultsView";
 import { ZoomModal } from "@/components/ZoomModal";
 import { ResultsView } from "@/components/ResultsView";
 import { ParticipantsView } from "@/components/ParticipantsView";
@@ -61,6 +63,8 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
   const isVideoSurvey = data.mode === "video-survey" && Boolean(data.videoSurvey);
   const isRanking =
     data.mode === "ranking" && Boolean(data.rankingItems?.length);
+  const isImageCaption =
+    data.mode === "image-caption" && Boolean(data.imageSrc);
   const inFlightSyncRef = useRef<Promise<ActiveExperimentPayload | null> | null>(
     null
   );
@@ -669,7 +673,23 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
         />
       )}
 
-      {effectiveView === "compare" && !isVideoSurvey && !isRanking && (
+      {effectiveView === "compare" && isImageCaption && data.imageSrc && (
+        <CaptionVoteView
+          imageSrc={data.imageSrc}
+          variations={data.variations}
+          onVote={handleVote}
+          isSubmitting={isSubmittingVote}
+          hasVoted={data.hasCurrentUserVoted}
+          userChoice={data.currentUserChoice}
+          onViewResults={
+            data.hasCurrentUserVoted
+              ? () => setActiveView("results")
+              : undefined
+          }
+        />
+      )}
+
+      {effectiveView === "compare" && !isVideoSurvey && !isRanking && !isImageCaption && (
         <ComparisonGrid
           variations={data.variations}
           onZoom={(v) => setZoomedVariation(v)}
@@ -712,8 +732,22 @@ export function PreferenceStudioApp({ initialData }: PreferenceStudioAppProps) {
 
       {effectiveView === "results" &&
         data.hasCurrentUserVoted &&
+        isImageCaption &&
+        data.tallies && (
+          <CaptionResultsView
+            title={data.title}
+            variations={data.variations}
+            tallies={data.tallies}
+            userChoice={data.currentUserChoice}
+            onBackToImage={() => setActiveView("compare")}
+          />
+        )}
+
+      {effectiveView === "results" &&
+        data.hasCurrentUserVoted &&
         !isVideoSurvey &&
         !isRanking &&
+        !isImageCaption &&
         data.tallies && (
           <ResultsView
             slug={data.slug}
